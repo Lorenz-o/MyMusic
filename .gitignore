@@ -1,0 +1,14 @@
+# Android Studio / IntelliJ
+.idea/
+*.iml
+
+# Gradle e build generate
+.gradle/
+**/build/
+
+# Configurazione locale dell'SDK Android
+local.properties
+
+# File del sistema operativo
+.DS_Store
+Thumbs.db
