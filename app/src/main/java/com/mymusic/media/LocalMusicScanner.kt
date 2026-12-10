@@ -79,7 +79,6 @@ class LocalMusicScanner(
             .filter { track ->
                 attempts.getLong(attemptKey(track.id), Long.MIN_VALUE) != track.dateModified
             }
-            .take(MAX_GENRE_ANALYSES_PER_SCAN)
             .toList()
         val remainingUnclassified = tracks.count { it.genre.isNullOrBlank() }
         if (tracksWithoutGenre.isEmpty()) {
@@ -164,6 +163,5 @@ class LocalMusicScanner(
     companion object {
         private const val TAG = "LocalMusicScanner"
         private const val GENRE_PREFS = "genre_ai_scan_attempts"
-        private const val MAX_GENRE_ANALYSES_PER_SCAN = 3
     }
 }

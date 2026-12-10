@@ -220,16 +220,23 @@ class MainActivity : ComponentActivity() {
                         } else if (showWrappedScreen) {
                             WrappedScreen(
                                 events = wrapEvents,
+                                tracks = tracks,
                                 months = wrapMonths,
                                 onMonthsChange = { wrapMonths = it },
                                 onBack = { showWrappedScreen = false },
-                                onShare = { shareWrappedSummary(wrapMonths, wrapEvents) }
+                                onShare = {
+                                    shareWrappedSummary(wrapMonths, wrapEvents, tracks)
+                                }
                             )
                         } else {
                             LibraryScreen(
                                 tracks, folders, selectedFolderPath, folderTracks,
                                 statusText == "Scansione in corso…",
-                                currentTitle, currentArtist, isPlaying, mediaController != null,
+                                currentTitle, currentArtist,
+                                mediaController?.currentMediaItem?.mediaMetadata?.artworkUri,
+                                isPlaying, mediaController != null,
+                                shuffleEnabled,
+
                                 onCreateWrap = {
                                     // Save the current listening session before calculating Wrapped.
                                     finishPlayEvent()
@@ -244,11 +251,26 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onMiniPlayerClick = { showPlayerScreen = true },
                                 onPlayPause = { togglePlayback() },
+                                onShuffleFolder = {
+                                    val controller = mediaController
+                                    if (controller != null) {
+                                        if (controller.shuffleModeEnabled) {
+                                            controller.shuffleModeEnabled = false
+                                            shuffleEnabled = false
+                                        } else {
+                                            playFolderShuffled(folderTracks)
+                                        }
+                                    }
+                                },
                             )
                         }
                     }
                 }
             }
+        }
+
+        if (savedInstanceState == null) {
+            requestPermissionAndScan()
         }
     }
 
@@ -364,7 +386,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun shareWrappedSummary(months: Int, events: List<PlayEvent>) {
+    private fun shareWrappedSummary(months: Int, events: List<PlayEvent>, tracks: List<Track>) {
         val valid = events.filter { it.counted }
         // Total listening time includes partial sessions too, even if they are below 30 seconds.
         val totalMinutes = (events.sumOf { it.msPlayed } + 30_000L) / 60_000L
@@ -379,10 +401,7 @@ class MainActivity : ComponentActivity() {
         val topAlbum = events.filter { it.album.isNotBlank() }
             .groupBy { it.album.trim() }
             .maxByOrNull { entry -> entry.value.sumOf { it.msPlayed } }?.key
-        val topGenre = events.mapNotNull { event ->
-            event.genre?.trim()?.takeIf { it.isNotBlank() }?.let { it to event.msPlayed }
-        }.groupBy({ it.first }, { it.second })
-            .maxByOrNull { entry -> entry.value.sum() }?.key
+        val topGenre = calculateTopGenre(events, tracks)
 
         val width = 1080
         val height = 1920
@@ -500,7 +519,46 @@ class MainActivity : ComponentActivity() {
         c.setMediaItems(items, tracks.indexOfFirst { it.id == selected.id }.coerceAtLeast(0), 0L)
         c.prepare(); c.play(); updatePlayerState()
     }
+    private fun playFolderShuffled(tracks: List<Track>) {
+        val controller = mediaController ?: return
 
+        if (tracks.isEmpty()) return
+
+        val items = tracks.map { track ->
+            val artwork = track.albumId
+                ?.takeIf { it > 0L }
+                ?.let {
+                    Uri.parse("content://media/external/audio/albumart/$it")
+                }
+
+            MediaItem.Builder()
+                .setMediaId(track.id.toString())
+                .setUri(track.uri)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(track.title)
+                        .setArtist(track.artist)
+                        .setAlbumTitle(track.album)
+                        .setArtworkUri(artwork)
+                        .build()
+                )
+                .build()
+        }
+
+        // Attiva la modalità casuale prima di impostare la nuova coda.
+        controller.shuffleModeEnabled = true
+        shuffleEnabled = true
+
+        // Il primo brano viene scelto casualmente.
+        val randomIndex = tracks.indices.random()
+
+        controller.setMediaItems(items, randomIndex, 0L)
+        controller.prepare()
+        controller.play()
+
+        showPlayerScreen = true
+        updatePlayerState()
+    }
     private fun togglePlayback() {
         val c = mediaController ?: return
         if (c.isPlaying) c.pause() else c.play()
@@ -516,7 +574,14 @@ class MainActivity : ComponentActivity() {
     private fun scanMusic() {
         lifecycleScope.launch {
             statusText = "Scansione in corso…"
-            try { scanner.scan(); statusText = "" }
+            try {
+                scanner.scan { message ->
+                    withContext(Dispatchers.Main) {
+                        statusText = message
+                    }
+                }
+                statusText = ""
+            }
             catch (e: Exception) {
                 statusText = "Errore durante la scansione: ${e.localizedMessage ?: "errore sconosciuto"}"
             }
@@ -567,10 +632,11 @@ private fun PipPlayerScreen(
 private fun LibraryScreen(
     tracks: List<Track>, folders: List<String>, selectedFolderPath: String?,
     folderTracks: List<Track>, isScanning: Boolean, currentTitle: String,
-    currentArtist: String, isPlaying: Boolean, hasController: Boolean,
+    currentArtist: String, currentArtworkUri: Uri?,
+    isPlaying: Boolean, hasController: Boolean, shuffleEnabled: Boolean,
     onCreateWrap: () -> Unit, onScan: () -> Unit, onFolderClick: (String) -> Unit, onBackToFolders: () -> Unit,
     onTrackClick: (Track) -> Unit, onMiniPlayerClick: () -> Unit,
-    onPlayPause: () -> Unit
+    onPlayPause: () -> Unit, onShuffleFolder: () -> Unit,
 ) {
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchText by rememberSaveable { mutableStateOf("") }
@@ -614,10 +680,38 @@ private fun LibraryScreen(
             Text("Elenco cartelle", style = MaterialTheme.typography.titleLarge)
             Text("${visibleFolders.size} cartelle", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBackToFolders) { Icon(Icons.Default.ArrowBack, "Tutte le cartelle") }
-                Text(selectedFolderPath?.trimEnd('/')?.substringAfterLast('/')?.ifBlank { "Musica" } ?: "Risultati ricerca",
-                    style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBackToFolders) {
+                    Icon(Icons.Default.ArrowBack, "Tutte le cartelle")
+                }
+
+                Text(
+                    selectedFolderPath?.trimEnd('/')?.substringAfterLast('/')?.ifBlank { "Musica" }
+                        ?: "Risultati ricerca",
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                if (selectedFolderPath != null) {
+                    IconButton(
+                        onClick = onShuffleFolder,
+                        enabled = folderTracks.isNotEmpty()
+                    ) {
+                        Icon(
+                            Icons.Default.Shuffle,
+                            contentDescription = if (shuffleEnabled) "Disattiva casuale" else "Riproduci casualmente",
+                            tint = if (shuffleEnabled)
+                                MaterialTheme.colorScheme.primary
+                            else
+                                MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
             }
             Text("${visibleTracks.size} brani", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -652,7 +746,14 @@ private fun LibraryScreen(
                 }
             }
         }
-        if (hasController) MiniPlayer(currentTitle, currentArtist, isPlaying, onMiniPlayerClick, onPlayPause)
+        if (hasController) MiniPlayer(
+            currentTitle,
+            currentArtist,
+            currentArtworkUri,
+            isPlaying,
+            onMiniPlayerClick,
+            onPlayPause
+        )
         Spacer(Modifier.height(12.dp))
     }
 }
@@ -794,8 +895,17 @@ private fun AlbumArtwork(uri: Uri?, modifier: Modifier = Modifier) {
 private fun TrackRow(track: Track, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Surface(Modifier.size(48.dp), shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface) {
-            Box(contentAlignment = Alignment.Center) { Text("♫", style = MaterialTheme.typography.titleLarge) }
+        Surface(
+            Modifier.size(48.dp),
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            AlbumArtwork(
+                track.albumId?.takeIf { it > 0L }?.let {
+                    Uri.parse("content://media/external/audio/albumart/$it")
+                },
+                Modifier.fillMaxSize()
+            )
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -807,12 +917,19 @@ private fun TrackRow(track: Track, onClick: () -> Unit) {
 }
 
 @Composable
-private fun MiniPlayer(title: String, artist: String, isPlaying: Boolean, onClick: () -> Unit, onPlayPause: () -> Unit) {
+private fun MiniPlayer(
+    title: String,
+    artist: String,
+    artworkUri: Uri?,
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+    onPlayPause: () -> Unit
+) {
     Surface(Modifier.fillMaxWidth().clickable(onClick = onClick), shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Surface(Modifier.size(44.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.background) {
-                Box(contentAlignment = Alignment.Center) { Text("♫") }
+                Box(contentAlignment = Alignment.Center) { (AlbumArtwork(artworkUri, Modifier.fillMaxSize())) }
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -827,11 +944,14 @@ private fun MiniPlayer(title: String, artist: String, isPlaying: Boolean, onClic
     }
 }
 
-
 @Composable
 private fun WrappedScreen(
-    events: List<PlayEvent>, months: Int, onMonthsChange: (Int) -> Unit,
-    onBack: () -> Unit, onShare: () -> Unit
+    events: List<PlayEvent>,
+    tracks: List<Track>,
+    months: Int,
+    onMonthsChange: (Int) -> Unit,
+    onBack: () -> Unit,
+    onShare: () -> Unit
 ) {
     val valid = events.filter { it.counted }
     val totalMinutes = (events.sumOf { it.msPlayed } + 30_000L) / 60_000L
@@ -846,10 +966,7 @@ private fun WrappedScreen(
     val topAlbum = events.filter { it.album.isNotBlank() }
         .groupBy { it.album.trim() }
         .maxByOrNull { entry -> entry.value.sumOf { it.msPlayed } }
-    val topGenre = events.mapNotNull { event ->
-        event.genre?.trim()?.takeIf { it.isNotBlank() }?.let { it to event.msPlayed }
-    }.groupBy({ it.first }, { it.second })
-        .maxByOrNull { entry -> entry.value.sum() }
+    val topGenre = calculateTopGenre(events, tracks)
     val periodLabel = if (months == 1) "ULTIMO MESE" else "ULTIMI $months MESI"
     val accent = Color(0xFFFF3D8D)
     LazyColumn(
@@ -887,8 +1004,7 @@ private fun WrappedScreen(
         item { WrappedHighlight("IL TUO ARTISTA PREFERITO", topArtist?.key ?: "Ancora da scoprire", "", "♬") }
         item { WrappedHighlight("IL TUO BRANO PREFERITO", topTrack?.key?.first ?: "Nessun brano ancora", topTrack?.key?.second ?: "", "♫") }
         item { WrappedHighlight("TOP ALBUM", topAlbum?.key ?: "—", "", "▣") }
-        item { WrappedHighlight("GENERE PIÙ ASCOLTATO", topGenre?.key ?: "—", "", "✦") }
-    }
+        item { WrappedHighlight("GENERE PIÙ ASCOLTATO", topGenre ?: "—", "", "✦") }    }
 }
 
 @Composable
@@ -915,7 +1031,26 @@ private fun WrappedHighlight(label: String, title: String, subtitle: String, sym
         }
     }
 }
+private fun calculateTopGenre(
+    events: List<PlayEvent>,
+    tracks: List<Track>
+): String? {
+    val genreByTrackId = tracks.associate { it.id to it.genre }
 
+    return events.mapNotNull { event ->
+        val genre = event.genre
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: genreByTrackId[event.trackId]
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+
+        genre?.let { it to event.msPlayed }
+    }
+        .groupBy({ it.first }, { it.second })
+        .maxByOrNull { entry -> entry.value.sum() }
+        ?.key
+}
 private fun formatTime(ms: Long): String {
     val seconds = (ms.coerceAtLeast(0L) / 1000).toInt()
     return "%d:%02d".format(seconds / 60, seconds % 60)
