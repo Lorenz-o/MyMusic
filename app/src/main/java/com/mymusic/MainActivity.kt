@@ -865,7 +865,7 @@ private fun WrappedScreen(
             }
         }
         item {
-            StatCard("MINUTI DI MUSICA", totalMinutes.toString(), Modifier.fillMaxWidth(), Color(0xFF9D7BFF))
+            StatCard("MINUTI ASCOLTATI", totalMinutes.toString(), Modifier.fillMaxWidth(), Color(0xFF9D7BFF))
         }
         item { WrappedHighlight("IL TUO ARTISTA", topArtist?.key ?: "Ancora da scoprire", "", "♬") }
         item { WrappedHighlight("IL TUO BRANO", topTrack?.key?.first ?: "Nessun brano ancora", topTrack?.key?.second ?: "", "♫") }
