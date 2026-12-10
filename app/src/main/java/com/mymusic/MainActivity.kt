@@ -831,7 +831,6 @@ private fun PlayerScreen(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
             .pointerInput(onBack) {
                 val dismissThreshold = maxOf(
                     size.height * 0.18f,
@@ -872,9 +871,16 @@ private fun PlayerScreen(
         val side = if (maxWidth > 700.dp) 96.dp else 24.dp
         val artSize = (maxHeight * if (compact) .34f else .43f)
             .coerceAtMost(maxWidth - side * 2).coerceAtLeast(120.dp)
-        Column(Modifier.fillMaxSize().padding(horizontal = side, vertical = if (compact) 10.dp else 24.dp),
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(
+                    horizontal = side,
+                    vertical = if (compact) 10.dp else 24.dp
+                ),
             verticalArrangement = Arrangement.SpaceEvenly,
-            horizontalAlignment = Alignment.CenterHorizontally) {
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.width(48.dp))
                 Spacer(Modifier.weight(1f))
