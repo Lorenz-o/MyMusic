@@ -1,6 +1,5 @@
 package com.mymusic
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.ClipData
@@ -14,7 +13,6 @@ import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
 import android.os.SystemClock
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.app.PictureInPictureParams
@@ -118,17 +116,6 @@ class MainActivity : ComponentActivity() {
     private var duration by mutableLongStateOf(0L)
     private var shuffleEnabled by mutableStateOf(false)
     private var repeatMode by mutableIntStateOf(Player.REPEAT_MODE_OFF)
-
-    private val audioPermission: String
-        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-            Manifest.permission.READ_MEDIA_AUDIO
-        else Manifest.permission.READ_EXTERNAL_STORAGE
-
-    private val permissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) scanMusic()
-            else statusText = "Permesso negato: non posso leggere la musica locale."
-        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -249,7 +236,8 @@ class MainActivity : ComponentActivity() {
                                 statusText == "Scansione in corso…",
                                 currentTitle, currentArtist, isPlaying, mediaController != null,
                                 onCreateWrap = { showWrappedScreen = true },
-                                onScan = { requestPermissionAndScan() },
+                                onScan = { scanMusic() },
+                                onAddFolder = { openMusicFolderPicker() },
                                 onFolderClick = { selectedFolderPath = it },
                                 onBackToFolders = { selectedFolderPath = null },
                                 onTrackClick = {
@@ -263,6 +251,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+
+        // Prima apertura: chiedi subito all'utente quale cartella contiene la musica.
+        // Alle aperture successive riutilizza i permessi SAF già salvati.
+        if (savedInstanceState == null) {
+            val selectedFolders = getSharedPreferences(
+                MusicFolderPickerActivity.PREFS_NAME, MODE_PRIVATE
+            ).getStringSet(MusicFolderPickerActivity.PREFS_KEY, emptySet()).orEmpty()
+            if (selectedFolders.isEmpty()) openMusicFolderPicker() else scanMusic()
         }
     }
 
@@ -400,19 +397,49 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestPermissionAndScan() {
-        if (ContextCompat.checkSelfPermission(this, audioPermission) == PackageManager.PERMISSION_GRANTED)
+        val selectedFolders = getSharedPreferences(
+            MusicFolderPickerActivity.PREFS_NAME, MODE_PRIVATE
+        ).getStringSet(MusicFolderPickerActivity.PREFS_KEY, emptySet()).orEmpty()
+        if (selectedFolders.isEmpty()) openMusicFolderPicker() else scanMusic()
+    }
+
+    private fun openMusicFolderPicker() {
+        startActivityForResult(
+            Intent(this, MusicFolderPickerActivity::class.java),
+            REQUEST_PICK_MUSIC_FOLDER
+        )
+    }
+
+    @Deprecated("Usato per ricevere il risultato del selettore cartelle SAF")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_PICK_MUSIC_FOLDER) return
+
+        val selectedFolders = getSharedPreferences(
+            MusicFolderPickerActivity.PREFS_NAME, MODE_PRIVATE
+        ).getStringSet(MusicFolderPickerActivity.PREFS_KEY, emptySet()).orEmpty()
+        if (resultCode == RESULT_OK && selectedFolders.isNotEmpty()) {
             scanMusic()
-        else permissionLauncher.launch(audioPermission)
+        } else {
+            statusText = "Seleziona una cartella per permettere a MyMusic di trovare i tuoi brani."
+        }
     }
 
     private fun scanMusic() {
         lifecycleScope.launch {
             statusText = "Scansione in corso…"
-            try { scanner.scan(); statusText = "" }
-            catch (e: Exception) {
+            try {
+                scanner.scan { message ->
+                    withContext(Dispatchers.Main) { statusText = message }
+                }
+            } catch (e: Exception) {
                 statusText = "Errore durante la scansione: ${e.localizedMessage ?: "errore sconosciuto"}"
             }
         }
+    }
+
+    companion object {
+        private const val REQUEST_PICK_MUSIC_FOLDER = 7401
     }
 }
 
@@ -460,7 +487,8 @@ private fun LibraryScreen(
     tracks: List<Track>, folders: List<String>, selectedFolderPath: String?,
     folderTracks: List<Track>, isScanning: Boolean, currentTitle: String,
     currentArtist: String, isPlaying: Boolean, hasController: Boolean,
-    onCreateWrap: () -> Unit, onScan: () -> Unit, onFolderClick: (String) -> Unit, onBackToFolders: () -> Unit,
+    onCreateWrap: () -> Unit, onScan: () -> Unit, onAddFolder: () -> Unit,
+    onFolderClick: (String) -> Unit, onBackToFolders: () -> Unit,
     onTrackClick: (Track) -> Unit, onMiniPlayerClick: () -> Unit,
     onPlayPause: () -> Unit
 ) {
@@ -487,6 +515,9 @@ private fun LibraryScreen(
         ) {
             Text("Musica", style = MaterialTheme.typography.headlineLarge, fontSize = if (screenWidth >= 700) 38.sp else 30.sp,
                 modifier = Modifier.weight(1f))
+            IconButton(onClick = onAddFolder) {
+                Icon(Icons.Default.Folder, contentDescription = "Aggiungi cartella musicale")
+            }
             FilledTonalButton(onClick = onCreateWrap, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
                 Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(5.dp))
