@@ -68,4 +68,18 @@ interface MusicDao {
         ORDER BY startedAt DESC
     """)
     fun getEventsBetween(start: Long, end: Long): Flow<List<PlayEvent>>
+
+    @Query("""
+    UPDATE play_events
+    SET genre = (
+        SELECT tracks.genre
+        FROM tracks
+        WHERE tracks.id = play_events.trackId
+    )
+    WHERE trackId IN (
+        SELECT id FROM tracks
+        WHERE genre IS NOT NULL AND TRIM(genre) != ''
+    )
+""")
+    suspend fun refreshPlayEventGenresFromTracks()
 }

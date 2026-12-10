@@ -26,6 +26,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import kotlinx.coroutines.withContext
 
 class MusicPlayerService : MediaSessionService() {
 
@@ -57,6 +59,7 @@ class MusicPlayerService : MediaSessionService() {
    player?.let {
     recordPlaybackProgress(it)
     savePlaybackState(it)
+    saveQueueState(it)
    }
    handler.postDelayed(this, PROGRESS_INTERVAL_MS)
   }
@@ -84,6 +87,13 @@ class MusicPlayerService : MediaSessionService() {
 
   exoPlayer.addListener(object : Player.Listener {
 
+   override fun onTimelineChanged(
+    timeline: androidx.media3.common.Timeline,
+    reason: Int
+   ) {
+    saveQueueState(exoPlayer)
+   }
+
    override fun onMediaItemTransition(
     mediaItem: MediaItem?,
     reason: Int
@@ -104,7 +114,7 @@ class MusicPlayerService : MediaSessionService() {
    }
   })
 
-  restoreLastTrack(exoPlayer)
+  restoreQueue(exoPlayer)
 
   val openAppIntent = Intent(this, MainActivity::class.java).apply {
    flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -172,6 +182,94 @@ class MusicPlayerService : MediaSessionService() {
   }
  }
 
+ private fun saveQueueState(activePlayer: Player) {
+  if (activePlayer.mediaItemCount == 0) return
+
+  val ids = JSONArray()
+  for (index in 0 until activePlayer.mediaItemCount) {
+   ids.put(activePlayer.getMediaItemAt(index).mediaId)
+  }
+
+  playbackPrefs.edit()
+   .putString(KEY_QUEUE, ids.toString())
+   .putString(
+    KEY_CURRENT_MEDIA_ID,
+    activePlayer.currentMediaItem?.mediaId
+   )
+   .putInt(KEY_CURRENT_INDEX, activePlayer.currentMediaItemIndex)
+   .putLong(KEY_POSITION, activePlayer.currentPosition.coerceAtLeast(0L))
+   .apply()
+ }
+
+ private fun restoreQueue(activePlayer: ExoPlayer) {
+  val rawQueue = playbackPrefs.getString(KEY_QUEUE, null)
+
+  if (rawQueue.isNullOrBlank()) {
+   restoreLastTrack(activePlayer)
+   return
+  }
+
+  persistenceScope.launch {
+   val restoredItems = runCatching {
+    val idsJson = JSONArray(rawQueue)
+    val tracksById = repository.getAllTracksOnce().associateBy { it.id }
+
+    buildList {
+     for (index in 0 until idsJson.length()) {
+      val id = idsJson.optString(index).toLongOrNull() ?: continue
+      val track = tracksById[id] ?: continue
+
+      val artwork = track.albumId
+       ?.takeIf { it > 0L }
+       ?.let {
+        Uri.parse("content://media/external/audio/albumart/$it")
+       }
+
+      add(
+       MediaItem.Builder()
+        .setMediaId(track.id.toString())
+        .setUri(track.uri)
+        .setMediaMetadata(
+         MediaMetadata.Builder()
+          .setTitle(track.title)
+          .setArtist(track.artist)
+          .setAlbumTitle(track.album)
+          .setArtworkUri(artwork)
+          .build()
+        )
+        .build()
+      )
+     }
+    }
+   }.getOrDefault(emptyList())
+
+   withContext(Dispatchers.Main) {
+    if (restoredItems.isEmpty()) {
+     restoreLastTrack(activePlayer)
+     return@withContext
+    }
+
+    val savedCurrentId = playbackPrefs.getString(
+     KEY_CURRENT_MEDIA_ID,
+     null
+    )
+    val savedIndex = playbackPrefs.getInt(KEY_CURRENT_INDEX, 0)
+
+    val currentIndex = restoredItems.indexOfFirst {
+     it.mediaId == savedCurrentId
+    }.takeIf { it >= 0 }
+     ?: savedIndex.coerceIn(0, restoredItems.lastIndex)
+
+    val position = playbackPrefs
+     .getLong(KEY_POSITION, 0L)
+     .coerceAtLeast(0L)
+
+    activePlayer.setMediaItems(restoredItems, currentIndex, position)
+    activePlayer.prepare()
+    activePlayer.playWhenReady = false
+   }
+  }
+ }
  private fun startPlayEvent(
   mediaId: String,
   now: Long,
@@ -314,6 +412,7 @@ class MusicPlayerService : MediaSessionService() {
   player?.let {
    recordPlaybackProgress(it)
    savePlaybackState(it)
+   saveQueueState(it)
   }
 
   finishPlayEvent()
@@ -339,5 +438,9 @@ class MusicPlayerService : MediaSessionService() {
   private const val KEY_ALBUM = "album"
   private const val KEY_ARTWORK = "artwork"
   private const val KEY_POSITION = "position"
+  private const val KEY_QUEUE = "queue"
+  private const val KEY_CURRENT_MEDIA_ID = "current_media_id"
+  private const val KEY_CURRENT_INDEX = "current_index"
+
  }
 }

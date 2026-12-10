@@ -128,6 +128,7 @@ class LocalMusicScanner(
             yield()
         }
         val leftAfterBatch = (remainingUnclassified - classified).coerceAtLeast(0)
+        repository.refreshPlayEventGenresFromTracks()
         onProgress(
             "Generi AI: $classified assegnati${if (failed > 0) ", $failed non analizzati" else ""}. " +
                 if (leftAfterBatch > 0) "Altri $leftAfterBatch brani verranno elaborati nei prossimi aggiornamenti."

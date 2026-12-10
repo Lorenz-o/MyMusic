@@ -101,6 +101,9 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.AnimatedVisibility
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 class MainActivity : ComponentActivity() {
     private lateinit var scanner: LocalMusicScanner
     private lateinit var repository: MusicRepository
@@ -131,6 +134,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
         repository = MusicRepository(MusicDatabase.getInstance(applicationContext).musicDao())
         scanner = LocalMusicScanner(applicationContext, repository)
 
@@ -171,42 +182,76 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(mediaController) {
                     while (true) { updatePlayerState(); delay(300) }
                 }
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                     AnimatedContent(
-                    targetState = showPlayerScreen,
-                    transitionSpec = {
-                        if (targetState) {
-                            // Apertura: il player entra dal basso.
-                            (
-                                    slideInVertically { it } +
-                                            scaleIn(
-                                                initialScale = 0.88f,
-                                                transformOrigin = TransformOrigin(0.5f, 1f)
-                                            ) +
-                                            fadeIn()
-                                    ).togetherWith(
-                                    slideOutVertically { -it / 6 } + fadeOut()
-                                )
+                Surface(
+                    Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    Box(Modifier.fillMaxSize()) {
+
+                        if (showWrappedScreen) {
+                            WrappedScreen(
+                                events = wrapEvents,
+                                tracks = tracks,
+                                months = wrapMonths,
+                                onMonthsChange = { wrapMonths = it },
+                                onBack = { showWrappedScreen = false },
+                                onShare = {
+                                    shareWrappedSummary(wrapMonths, wrapEvents, tracks)
+                                }
+                            )
                         } else {
-                            // Chiusura: il player si restringe verso il basso.
-                            (
-                                    slideInVertically { -it / 6 } +
-                                            fadeIn()
-                                    ).togetherWith(
-                                    slideOutVertically { it } +
-                                            scaleOut(
-                                                targetScale = 0.72f,
-                                                transformOrigin = TransformOrigin(0.5f, 1f)
-                                            ) +
-                                            fadeOut()
-                                )
+                            LibraryScreen(
+                                tracks, folders, selectedFolderPath, folderTracks,
+                                statusText == "Scansione in corso…",
+                                currentTitle, currentArtist,
+                                mediaController?.currentMediaItem?.mediaMetadata?.artworkUri,
+                                isPlaying, mediaController != null,
+                                shuffleEnabled,
+                                onCreateWrap = { showWrappedScreen = true },
+                                onScan = { requestPermissionAndScan() },
+                                onFolderClick = { selectedFolderPath = it },
+                                onBackToFolders = { selectedFolderPath = null },
+                                onTrackClick = {
+                                    playTrack(
+                                        if (selectedFolderPath != null) folderTracks else tracks,
+                                        it
+                                    )
+                                    showPlayerScreen = true
+                                },
+                                onMiniPlayerClick = { showPlayerScreen = true },
+                                onPlayPause = { togglePlayback() },
+                                onShuffleFolder = {
+                                    val controller = mediaController
+                                    if (controller != null) {
+                                        if (controller.shuffleModeEnabled) {
+                                            controller.shuffleModeEnabled = false
+                                            shuffleEnabled = false
+                                        } else {
+                                            playFolderShuffled(folderTracks)
+                                        }
+                                    }
+                                }
+                            )
                         }
-                    },
-                    label = "player-screen-transition"
-                ) { playerVisible ->
-                        if (playerVisible) {
+
+                        AnimatedVisibility(
+                            visible = showPlayerScreen,
+                            modifier = Modifier.fillMaxSize(),
+                            enter = slideInVertically { it } +
+                                    scaleIn(
+                                        initialScale = 0.88f,
+                                        transformOrigin = TransformOrigin(0.5f, 1f)
+                                    ) + fadeIn(),
+                            exit = slideOutVertically { it } +
+                                    scaleOut(
+                                        targetScale = 0.72f,
+                                        transformOrigin = TransformOrigin(0.5f, 1f)
+                                    ) + fadeOut()
+                        ) {
                             PlayerScreen(
-                                currentTitle, currentArtist, currentAlbum, mediaController?.currentMediaItem?.mediaMetadata?.artworkUri, isPlaying, currentPosition, duration,
+                                currentTitle, currentArtist, currentAlbum,
+                                mediaController?.currentMediaItem?.mediaMetadata?.artworkUri,
+                                isPlaying, currentPosition, duration,
                                 shuffleEnabled, repeatMode,
                                 onBack = { showPlayerScreen = false },
                                 onPlayPause = { togglePlayback() },
@@ -237,50 +282,6 @@ class MainActivity : ComponentActivity() {
                                         mediaController?.currentMediaItem?.mediaMetadata?.artworkUri
                                     )
                                 }
-                            )
-                        } else if (showWrappedScreen) {
-                            WrappedScreen(
-                                events = wrapEvents,
-                                tracks = tracks,
-                                months = wrapMonths,
-                                onMonthsChange = { wrapMonths = it },
-                                onBack = { showWrappedScreen = false },
-                                onShare = {
-                                    shareWrappedSummary(wrapMonths, wrapEvents, tracks)
-                                }
-                            )
-                        } else {
-                            LibraryScreen(
-                                tracks, folders, selectedFolderPath, folderTracks,
-                                statusText == "Scansione in corso…",
-                                currentTitle, currentArtist,
-                                mediaController?.currentMediaItem?.mediaMetadata?.artworkUri,
-                                isPlaying, mediaController != null,
-                                shuffleEnabled,
-
-                                onCreateWrap = {
-                                    showWrappedScreen = true
-                                },
-                                onScan = { requestPermissionAndScan() },
-                                onFolderClick = { selectedFolderPath = it },
-                                onBackToFolders = { selectedFolderPath = null },
-                                onTrackClick = {
-                                    playTrack(if (selectedFolderPath != null) folderTracks else tracks, it)
-                                    showPlayerScreen = true
-                                },
-                                onMiniPlayerClick = { showPlayerScreen = true },
-                                onPlayPause = { togglePlayback() },
-                                onShuffleFolder = {
-                                    val controller = mediaController
-                                    if (controller != null) {
-                                        if (controller.shuffleModeEnabled) {
-                                            controller.shuffleModeEnabled = false
-                                            shuffleEnabled = false
-                                        } else {
-                                            playFolderShuffled(folderTracks)
-                                        }
-                                    }
-                                },
                             )
                         }
                     }
@@ -829,6 +830,8 @@ private fun PlayerScreen(
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
+            .background(Color.Black)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .pointerInput(onBack) {
                 val dismissThreshold = maxOf(
                     size.height * 0.18f,
@@ -1119,10 +1122,9 @@ private fun calculateTopGenre(
     val totals = mutableMapOf<String, Long>()
 
     events.forEach { event ->
-        val rawGenre = event.genre
+        val rawGenre = genreByTrackId[event.trackId]
             ?.takeIf { it.isNotBlank() }
-            ?: genreByTrackId[event.trackId]
-                ?.takeIf { it.isNotBlank() }
+            ?: event.genre?.takeIf { it.isNotBlank() }
             ?: return@forEach
 
         val genres = rawGenre
