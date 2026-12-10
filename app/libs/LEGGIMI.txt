@@ -1,3 +1,0 @@
-Inserire qui executorch.aar della release 1.6.0 XNNPACK.
-URL ufficiale:
-https://ossci-android.s3.amazonaws.com/executorch/release/1.6.0-xnnpack/executorch.aar

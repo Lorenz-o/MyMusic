@@ -1,3 +1,4 @@
+
 # Android Studio / IntelliJ
 .idea/
 *.iml
@@ -6,8 +7,25 @@
 .gradle/
 **/build/
 
-# Configurazione locale dell'SDK Android
+# Configurazione locale Android SDK
 local.properties
+
+# Python: ambienti virtuali
+.venv/
+.venv-*/
+venv/
+env/
+.env
+
+# Python: cache e file compilati
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Modello esportato temporaneamente nella root
+/genre_cnn.pte
 
 # File del sistema operativo
 .DS_Store
