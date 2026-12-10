@@ -13,15 +13,12 @@ import android.graphics.Typeface
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
-import android.os.SystemClock
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.app.PictureInPictureParams
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -107,7 +104,6 @@ import androidx.compose.animation.core.spring
 class MainActivity : ComponentActivity() {
     private lateinit var scanner: LocalMusicScanner
     private lateinit var repository: MusicRepository
-    private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var mediaController by mutableStateOf<MediaController?>(null)
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var statusText by mutableStateOf("")
@@ -117,12 +113,6 @@ class MainActivity : ComponentActivity() {
     private var isPlaying by mutableStateOf(false)
     private var showPlayerScreen by mutableStateOf(false)
     private var showWrappedScreen by mutableStateOf(false)
-    private var activeMediaId: String? = null
-    private var activeStartedAt: Long = 0L
-    private var activeMsPlayed: Long = 0L
-    private var lastPlaybackTick: Long = 0L
-
-    private var lastPlaybackPosition: Long = 0L
     private var currentPosition by mutableLongStateOf(0L)
     private var duration by mutableLongStateOf(0L)
     private var shuffleEnabled by mutableStateOf(false)
@@ -152,8 +142,12 @@ class MainActivity : ComponentActivity() {
             val wrapStart = remember(wrapMonths) {
                 java.util.Calendar.getInstance().apply { add(java.util.Calendar.MONTH, -wrapMonths) }.timeInMillis
             }
-            val wrapEventsFlow = remember(wrapMonths) { repository.getEventsBetween(wrapStart, System.currentTimeMillis() + 1L) }
-            val wrapEvents by wrapEventsFlow.collectAsState(initial = emptyList())
+            val wrapEventsFlow = remember(wrapMonths, wrapStart) {
+                repository.getEventsBetween(
+                    wrapStart,
+                    Long.MAX_VALUE
+                )
+            }            val wrapEvents by wrapEventsFlow.collectAsState(initial = emptyList())
             val folderFlow = remember(selectedFolderPath) {
                 selectedFolderPath?.let(repository::getTracksInFolder) ?: flowOf(emptyList<Track>())
             }
@@ -264,8 +258,6 @@ class MainActivity : ComponentActivity() {
                                 shuffleEnabled,
 
                                 onCreateWrap = {
-                                    // Save the current listening session before calculating Wrapped.
-                                    finishPlayEvent()
                                     showWrappedScreen = true
                                 },
                                 onScan = { requestPermissionAndScan() },
@@ -301,10 +293,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStart() { super.onStart(); connectToPlayer() }
-    override fun onDestroy() {
-        finishPlayEvent()
-        super.onDestroy()
-    }
+
     override fun onStop() {
         controllerFuture?.let(MediaController::releaseFuture)
         controllerFuture = null
@@ -331,77 +320,9 @@ class MainActivity : ComponentActivity() {
         isPlaying = c.isPlaying
         currentPosition = c.currentPosition.coerceAtLeast(0L)
         duration = c.duration.takeIf { it >= 0L } ?: 0L
-        recordPlaybackProgress(c)
         shuffleEnabled = c.shuffleModeEnabled
         repeatMode = c.repeatMode
     }
-
-    private fun recordPlaybackProgress(c: MediaController) {
-        val mediaId = c.currentMediaItem?.mediaId
-        val now = SystemClock.elapsedRealtime()
-        val position = c.currentPosition.coerceAtLeast(0L)
-
-        if (activeMediaId != null && (activeMediaId != mediaId || !c.isPlaying)) {
-            finishPlayEvent()
-        }
-
-        if (c.isPlaying && !mediaId.isNullOrBlank()) {
-            if (activeMediaId == null) {
-                activeMediaId = mediaId
-                activeStartedAt = System.currentTimeMillis()
-                activeMsPlayed = 0L
-                lastPlaybackTick = now
-                lastPlaybackPosition = position
-            } else if (activeMediaId == mediaId && lastPlaybackTick > 0L) {
-                val elapsed = (now - lastPlaybackTick).coerceAtLeast(0L)
-                val positionDelta = (position - lastPlaybackPosition).coerceAtLeast(0L)
-
-                // Conta solo l'avanzamento reale del brano.
-                // Il piccolo margine assorbe le differenze tra i campionamenti.
-                activeMsPlayed += positionDelta.coerceAtMost(elapsed + 250L)
-
-                lastPlaybackTick = now
-                lastPlaybackPosition = position
-            }
-        }
-    }
-    private fun finishPlayEvent() {
-        val id = activeMediaId?.toLongOrNull()
-        val startedAt = activeStartedAt
-        val listened = activeMsPlayed
-
-        activeMediaId = null
-        activeStartedAt = 0L
-        activeMsPlayed = 0L
-        lastPlaybackTick = 0L
-        lastPlaybackPosition = 0L
-
-        if (id == null || listened <= 0L) return
-
-        persistenceScope.launch {
-            val track = runCatching { repository.getTrack(id) }.getOrNull()
-                ?: return@launch
-
-            val completed = track.durationMs > 0L &&
-                    listened >= track.durationMs * 0.9
-
-            repository.savePlayEvent(
-                PlayEvent(
-                    trackId = track.id,
-                    title = track.title,
-                    artist = track.artist,
-                    album = track.album,
-                    genre = track.genre,
-                    folderPath = track.folderPath,
-                    startedAt = startedAt,
-                    msPlayed = listened,
-                    counted = listened >= 30_000L,
-                    completed = completed
-                )
-            )
-        }
-    }
-
     private fun shareWrappedSummary(months: Int, events: List<PlayEvent>, tracks: List<Track>) {
         val valid = events.filter { it.counted }
         // Total listening time includes partial sessions too, even if they are below 30 seconds.
@@ -735,6 +656,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

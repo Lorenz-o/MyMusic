@@ -14,4 +14,19 @@ class MusicRepository(private val dao: MusicDao) {
 
     suspend fun savePlayEvent(event: PlayEvent) = dao.insertPlayEvent(event)
     fun getEventsBetween(start: Long, end: Long) = dao.getEventsBetween(start, end)
+
+    suspend fun insertPlayEvent(event: PlayEvent) =
+        dao.insertPlayEvent(event)
+
+    suspend fun updatePlayEventProgress(
+        eventId: Long,
+        msPlayed: Long,
+        counted: Boolean,
+        completed: Boolean
+    ) = dao.updatePlayEventProgress(
+        eventId,
+        msPlayed,
+        counted,
+        completed
+    )
 }

@@ -46,7 +46,21 @@ interface MusicDao {
     fun getTracksInAlbum(albumId: Long): Flow<List<Track>>
 
     @Insert
-    suspend fun insertPlayEvent(event: PlayEvent)
+    suspend fun insertPlayEvent(event: PlayEvent): Long
+
+    @Query("""
+    UPDATE play_events
+    SET msPlayed = :msPlayed,
+        counted = :counted,
+        completed = :completed
+    WHERE id = :eventId
+""")
+    suspend fun updatePlayEventProgress(
+        eventId: Long,
+        msPlayed: Long,
+        counted: Boolean,
+        completed: Boolean
+    )
 
     @Query("""
         SELECT * FROM play_events
