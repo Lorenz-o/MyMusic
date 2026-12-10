@@ -141,7 +141,11 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
                 layoutInDisplayCutoutMode =
-                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    if (Build.VERSION.SDK_INT >= 35) {
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    } else {
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
             }
         }
 
@@ -211,7 +215,14 @@ class MainActivity : ComponentActivity() {
                                 mediaController?.currentMediaItem?.mediaMetadata?.artworkUri,
                                 isPlaying, mediaController != null,
                                 shuffleEnabled,
-                                onCreateWrap = { showWrappedScreen = true },
+                                onCreateWrap = {
+                                    lifecycleScope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            repository.refreshPlayEventGenresFromTracks()
+                                        }
+                                        showWrappedScreen = true
+                                    }
+                                },
                                 onScan = { requestPermissionAndScan() },
                                 onFolderClick = { selectedFolderPath = it },
                                 onBackToFolders = { selectedFolderPath = null },
@@ -581,7 +592,11 @@ private fun LibraryScreen(
     val horizontalPadding = if (screenWidth >= 700) 40.dp else 20.dp
     Column(Modifier.fillMaxSize().padding(horizontal = horizontalPadding)) {
         Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(top = 12.dp, bottom = 18.dp),
+            Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
+                .padding(top = 12.dp, bottom = 18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Musica", style = MaterialTheme.typography.headlineLarge, fontSize = if (screenWidth >= 700) 38.sp else 30.sp,
@@ -1031,12 +1046,11 @@ private fun calculateTopGenre(
     val totals = mutableMapOf<String, Long>()
 
     events.forEach { event ->
-        // Il genere salvato nell'evento rappresenta quello del brano al momento
-        // dell'ascolto; usa il catalogo corrente solo come fallback per gli eventi storici.
-        val rawGenre = event.genre
+        // Il catalogo corrente è la fonte autorevole: gli eventi storici possono
+        // contenere un genere vecchio o nullo. L'evento resta il fallback.
+        val rawGenre = genreByTrackId[event.trackId]
             ?.takeIf { it.isNotBlank() }
-            ?: genreByTrackId[event.trackId]
-                ?.takeIf { it.isNotBlank() }
+            ?: event.genre?.takeIf { it.isNotBlank() }
             ?: return@forEach
 
         val genres = rawGenre
