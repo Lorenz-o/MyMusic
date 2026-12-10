@@ -426,11 +426,11 @@ class MainActivity : ComponentActivity() {
         text("MINUTI ASCOLTATI", 1000f, 34f, 0xFFFFD8E8.toInt(), true)
 
         if (topArtist != null) {
-            text("IL TUO ARTISTA", 1230f, 30f, 0xFFFFD8E8.toInt(), true)
+            text("IL TUO ARTISTA PREFERITO", 1230f, 30f, 0xFFFFD8E8.toInt(), true)
             text(fit(topArtist, 34), 1300f, 54f, 0xFFFFFFFF.toInt(), true)
         }
         if (topTrack != null) {
-            text("IL TUO BRANO", 1460f, 30f, 0xFFFFD8E8.toInt(), true)
+            text("IL TUO BRANO PREFERITO", 1460f, 30f, 0xFFFFD8E8.toInt(), true)
             text(fit(topTrack.first, 34), 1530f, 48f, 0xFFFFFFFF.toInt(), true)
             if (topTrack.second.isNotBlank()) text(fit(topTrack.second, 38), 1590f, 32f, 0xFFF9DCEB.toInt())
         }
@@ -867,8 +867,8 @@ private fun WrappedScreen(
         item {
             StatCard("MINUTI ASCOLTATI", totalMinutes.toString(), Modifier.fillMaxWidth(), Color(0xFF9D7BFF))
         }
-        item { WrappedHighlight("IL TUO ARTISTA", topArtist?.key ?: "Ancora da scoprire", "", "♬") }
-        item { WrappedHighlight("IL TUO BRANO", topTrack?.key?.first ?: "Nessun brano ancora", topTrack?.key?.second ?: "", "♫") }
+        item { WrappedHighlight("IL TUO ARTISTA PREFERITO", topArtist?.key ?: "Ancora da scoprire", "", "♬") }
+        item { WrappedHighlight("IL TUO BRANO PREFERITO", topTrack?.key?.first ?: "Nessun brano ancora", topTrack?.key?.second ?: "", "♫") }
         item { WrappedHighlight("TOP ALBUM", topAlbum?.key ?: "—", "", "▣") }
         item { WrappedHighlight("GENERE PIÙ ASCOLTATO", topGenre?.key ?: "—", "", "✦") }
     }
