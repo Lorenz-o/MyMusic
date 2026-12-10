@@ -4,10 +4,13 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
+import android.util.Log
+import com.mymusic.ai.GenreClassifier
 import com.mymusic.data.MusicRepository
 import com.mymusic.data.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 class LocalMusicScanner(
     private val context: Context,
@@ -47,7 +50,7 @@ class LocalMusicScanner(
 
             while (cursor.moveToNext()) {
                 val audioId = cursor.getLong(idColumn)
-                // Prefer the genre exposed by MediaStore; otherwise preserve the saved value.
+                // MediaStore metadata wins; otherwise keep any genre already stored in Room.
                 val metadataGenre = genreByAudioId[audioId]
                 val savedGenre = existingById[audioId]?.genre
                 tracks += Track(
@@ -65,8 +68,61 @@ class LocalMusicScanner(
             }
         }
 
+        // Persist the library first: a broken/unsupported audio file must not block scanning.
         repository.saveTracks(tracks)
 
+        // Avoid retrying the same failed/unsupported file on every pull-to-refresh.
+        // A changed MediaStore DATE_MODIFIED value makes the track eligible again.
+        val attempts = context.getSharedPreferences(GENRE_PREFS, Context.MODE_PRIVATE)
+        val tracksWithoutGenre = tracks.asSequence()
+            .filter { it.genre.isNullOrBlank() }
+            .filter { track ->
+                attempts.getLong(attemptKey(track.id), Long.MIN_VALUE) != track.dateModified
+            }
+            .take(MAX_GENRE_ANALYSES_PER_SCAN)
+            .toList()
+        val remainingUnclassified = tracks.count { it.genre.isNullOrBlank() }
+        if (tracksWithoutGenre.isEmpty()) {
+            onProgress(
+                if (remainingUnclassified == 0) "Scansione completata"
+                else "Scansione completata: nessun altro brano da analizzare in questo aggiornamento"
+            )
+            return@withContext
+        }
+
+        val classifier = try {
+            GenreClassifier(context.applicationContext).also {
+                check(it.smokeTest()) { "Test iniziale del modello ExecuTorch non superato" }
+            }
+        } catch (error: Exception) {
+            Log.e(TAG, "Impossibile inizializzare il classificatore dei generi", error)
+            onProgress("Libreria salvata; riconoscimento AI non disponibile: ${error.message ?: "errore modello"}")
+            return@withContext
+        }
+
+        var classified = 0
+        var failed = 0
+        tracksWithoutGenre.forEachIndexed { index, track ->
+            onProgress("Analisi generi ${index + 1}/${tracksWithoutGenre.size}: ${track.title}")
+            // Mark before starting: even if Android kills the process, refresh won't
+            // immediately restart the same expensive decode forever.
+            attempts.edit().putLong(attemptKey(track.id), track.dateModified).apply()
+            try {
+                val genre = classifier.classify(Uri.parse(track.uri))
+                // SQL updates only if genre is still NULL/blank; never overwrite a user value.
+                if (repository.updateGenreIfEmpty(track.id, genre) > 0) classified++
+            } catch (error: Exception) {
+                failed++
+                Log.w(TAG, "Analisi genere fallita per ${track.title} (${track.id})", error)
+            }
+            yield()
+        }
+        val leftAfterBatch = (remainingUnclassified - tracksWithoutGenre.size).coerceAtLeast(0)
+        onProgress(
+            "Generi AI: $classified assegnati${if (failed > 0) ", $failed non analizzati" else ""}. " +
+                if (leftAfterBatch > 0) "Altri $leftAfterBatch brani verranno elaborati nei prossimi aggiornamenti."
+                else "Analisi completata."
+        )
     }
 
     private fun loadGenresByAudioId(): Map<Long, String> {
@@ -101,5 +157,13 @@ class LocalMusicScanner(
             }
         }
         return result.mapValues { (_, names) -> names.sorted().joinToString(", ") }
+    }
+
+    private fun attemptKey(trackId: Long) = "attempted_track_$trackId"
+
+    companion object {
+        private const val TAG = "LocalMusicScanner"
+        private const val GENRE_PREFS = "genre_ai_scan_attempts"
+        private const val MAX_GENRE_ANALYSES_PER_SCAN = 3
     }
 }

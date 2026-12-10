@@ -474,11 +474,28 @@ class MainActivity : ComponentActivity() {
             return
         }
         val items = tracks.map { t ->
-            MediaItem.Builder().setMediaId(t.id.toString()).setUri(t.uri)
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(t.title)
-                    .setArtist(t.artist).setAlbumTitle(t.album)
-                    .setArtworkUri(t.albumId?.takeIf { it > 0L }?.let { Uri.parse("content://media/external/audio/albumart/$it") })
-                    .build()).build()
+            val albumArtwork = t.albumId
+                ?.takeIf { it > 0L }
+                ?.let {
+                    Uri.parse("content://media/external/audio/albumart/$it")
+                }
+
+            val artwork = albumArtwork ?: Uri.parse(
+                "android.resource://$packageName/${R.drawable.mymusic_media_artwork}"
+            )
+
+            MediaItem.Builder()
+                .setMediaId(t.id.toString())
+                .setUri(t.uri)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(t.title)
+                        .setArtist(t.artist)
+                        .setAlbumTitle(t.album)
+                        .setArtworkUri(artwork)
+                        .build()
+                )
+                .build()
         }
         c.setMediaItems(items, tracks.indexOfFirst { it.id == selected.id }.coerceAtLeast(0), 0L)
         c.prepare(); c.play(); updatePlayerState()

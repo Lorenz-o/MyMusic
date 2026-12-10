@@ -8,12 +8,10 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class GenreModelRunnerInstrumentedTest {
-
     @Test
     fun modelLoadsAndRunsInference() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val runner = GenreModelRunner(context)
-
         assertTrue(
             "ExecuTorch non ha restituito 10 logits finiti con input di test",
             runner.smokeTest()

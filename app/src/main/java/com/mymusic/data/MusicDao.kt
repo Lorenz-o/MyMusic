@@ -8,51 +8,50 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface MusicDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTracks(tracks: List<Track>)
 
- @Insert(onConflict = OnConflictStrategy.REPLACE)
- suspend fun upsertTracks(tracks: List<Track>)
+    @Query("SELECT * FROM tracks ORDER BY title")
+    fun getAllTracks(): Flow<List<Track>>
 
- @Query("SELECT * FROM tracks ORDER BY title")
- fun getAllTracks(): Flow<List<Track>>
+    @Query("SELECT * FROM tracks WHERE id = :id")
+    suspend fun getTrack(id: Long): Track?
 
- @Query("SELECT * FROM tracks WHERE id = :id")
- suspend fun getTrack(id: Long): Track?
+    @Query("SELECT * FROM tracks")
+    suspend fun getAllTracksOnce(): List<Track>
 
- @Query("SELECT * FROM tracks")
- suspend fun getAllTracksOnce(): List<Track>
+    @Query("UPDATE tracks SET genre = :genre WHERE id = :id AND (genre IS NULL OR TRIM(genre) = '')")
+    suspend fun updateGenreIfEmpty(id: Long, genre: String): Int
 
- @Query("UPDATE tracks SET genre = :genre WHERE id = :id AND (genre IS NULL OR TRIM(genre) = '')")
- suspend fun updateGenreIfEmpty(id: Long, genre: String): Int
+    @Query("SELECT * FROM tracks WHERE folderPath = :path ORDER BY title")
+    fun getTracksInFolder(path: String): Flow<List<Track>>
 
- @Query("SELECT * FROM tracks WHERE folderPath = :path ORDER BY title")
- fun getTracksInFolder(path: String): Flow<List<Track>>
+    @Query("SELECT DISTINCT folderPath FROM tracks ORDER BY folderPath")
+    fun getFolders(): Flow<List<String>>
 
- @Query("SELECT DISTINCT folderPath FROM tracks ORDER BY folderPath")
- fun getFolders(): Flow<List<String>>
+    @Query("""
+        SELECT
+            albumId AS albumId,
+            MAX(album) AS album,
+            MAX(artist) AS artist,
+            COUNT(*) AS trackCount
+        FROM tracks
+        WHERE albumId IS NOT NULL
+        GROUP BY albumId
+        ORDER BY MAX(album)
+    """)
+    fun getAlbums(): Flow<List<AlbumSummary>>
 
- @Query("""
-    SELECT
-        albumId AS albumId,
-        MAX(album) AS album,
-        MAX(artist) AS artist,
-        COUNT(*) AS trackCount
-    FROM tracks
-    WHERE albumId IS NOT NULL
-    GROUP BY albumId
-    ORDER BY MAX(album)
-""")
- fun getAlbums(): Flow<List<AlbumSummary>>
+    @Query("SELECT * FROM tracks WHERE albumId = :albumId ORDER BY title")
+    fun getTracksInAlbum(albumId: Long): Flow<List<Track>>
 
- @Query("SELECT * FROM tracks WHERE albumId = :albumId ORDER BY title")
- fun getTracksInAlbum(albumId: Long): Flow<List<Track>>
+    @Insert
+    suspend fun insertPlayEvent(event: PlayEvent)
 
- @Insert
- suspend fun insertPlayEvent(event: PlayEvent)
-
- @Query("""
+    @Query("""
         SELECT * FROM play_events
         WHERE startedAt >= :start AND startedAt < :end
         ORDER BY startedAt DESC
     """)
- fun getEventsBetween(start: Long, end: Long): Flow<List<PlayEvent>>
+    fun getEventsBetween(start: Long, end: Long): Flow<List<PlayEvent>>
 }
