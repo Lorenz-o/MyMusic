@@ -58,7 +58,8 @@ class LocalMusicScanner(
                     title = cursor.getString(titleColumn) ?: "Sconosciuto",
                     artist = cursor.getString(artistColumn) ?: "Artista sconosciuto",
                     album = cursor.getString(albumColumn) ?: "Album sconosciuto",
-                    genre = metadataGenre ?: savedGenre,
+                    genre = metadataGenre?.takeIf { it.isNotBlank() }
+                        ?: savedGenre?.takeIf { it.isNotBlank() },
                     durationMs = cursor.getLong(durationColumn),
                     uri = ContentUris.withAppendedId(collection, audioId).toString(),
                     folderPath = cursor.getString(pathColumn) ?: "",
@@ -103,20 +104,30 @@ class LocalMusicScanner(
         var failed = 0
         tracksWithoutGenre.forEachIndexed { index, track ->
             onProgress("Analisi generi ${index + 1}/${tracksWithoutGenre.size}: ${track.title}")
-            // Mark before starting: even if Android kills the process, refresh won't
-            // immediately restart the same expensive decode forever.
-            attempts.edit().putLong(attemptKey(track.id), track.dateModified).apply()
+
             try {
                 val genre = classifier.classify(Uri.parse(track.uri))
-                // SQL updates only if genre is still NULL/blank; never overwrite a user value.
-                if (repository.updateGenreIfEmpty(track.id, genre) > 0) classified++
+
+                if (genre.isNotBlank()) {
+                    val updated = repository.updateGenreIfEmpty(track.id, genre)
+
+                    if (updated > 0) {
+                        classified++
+
+                        // Registriamo il tentativo solo dopo una classificazione riuscita.
+                        attempts.edit()
+                            .putLong(attemptKey(track.id), track.dateModified)
+                            .apply()
+                    }
+                }
             } catch (error: Exception) {
                 failed++
                 Log.w(TAG, "Analisi genere fallita per ${track.title} (${track.id})", error)
             }
+
             yield()
         }
-        val leftAfterBatch = (remainingUnclassified - tracksWithoutGenre.size).coerceAtLeast(0)
+        val leftAfterBatch = (remainingUnclassified - classified).coerceAtLeast(0)
         onProgress(
             "Generi AI: $classified assegnati${if (failed > 0) ", $failed non analizzati" else ""}. " +
                 if (leftAfterBatch > 0) "Altri $leftAfterBatch brani verranno elaborati nei prossimi aggiornamenti."
@@ -162,6 +173,5 @@ class LocalMusicScanner(
 
     companion object {
         private const val TAG = "LocalMusicScanner"
-        private const val GENRE_PREFS = "genre_ai_scan_attempts"
-    }
+        private const val GENRE_PREFS = "genre_ai_scan_attempts_v2"    }
 }

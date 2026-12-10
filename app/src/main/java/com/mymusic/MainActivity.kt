@@ -98,7 +98,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
-
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 class MainActivity : ComponentActivity() {
     private lateinit var scanner: LocalMusicScanner
     private lateinit var repository: MusicRepository
@@ -112,7 +115,6 @@ class MainActivity : ComponentActivity() {
     private var isPlaying by mutableStateOf(false)
     private var showPlayerScreen by mutableStateOf(false)
     private var showWrappedScreen by mutableStateOf(false)
-    private var inPipMode by mutableStateOf(false)
     private var activeMediaId: String? = null
     private var activeStartedAt: Long = 0L
     private var activeMsPlayed: Long = 0L
@@ -171,27 +173,38 @@ class MainActivity : ComponentActivity() {
                     while (true) { updatePlayerState(); delay(300) }
                 }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    if (inPipMode) {
-                        PipPlayerScreen(
-                            title = currentTitle,
-                            onPrevious = { mediaController?.seekToPreviousMediaItem() },
-                            onNext = { mediaController?.seekToNextMediaItem() }
-                        )
-                    } else AnimatedContent(
-                        targetState = showPlayerScreen,
-                        transitionSpec = {
-                            if (targetState) {
-                                (slideInVertically { it } + fadeIn()).togetherWith(
+                     AnimatedContent(
+                    targetState = showPlayerScreen,
+                    transitionSpec = {
+                        if (targetState) {
+                            // Apertura: il player entra dal basso.
+                            (
+                                    slideInVertically { it } +
+                                            scaleIn(
+                                                initialScale = 0.88f,
+                                                transformOrigin = TransformOrigin(0.5f, 1f)
+                                            ) +
+                                            fadeIn()
+                                    ).togetherWith(
                                     slideOutVertically { -it / 6 } + fadeOut()
                                 )
-                            } else {
-                                (slideInVertically { -it / 6 } + fadeIn()).togetherWith(
-                                    slideOutVertically { it } + fadeOut()
+                        } else {
+                            // Chiusura: il player si restringe verso il basso.
+                            (
+                                    slideInVertically { -it / 6 } +
+                                            fadeIn()
+                                    ).togetherWith(
+                                    slideOutVertically { it } +
+                                            scaleOut(
+                                                targetScale = 0.72f,
+                                                transformOrigin = TransformOrigin(0.5f, 1f)
+                                            ) +
+                                            fadeOut()
                                 )
-                            }
-                        },
-                        label = "player-screen-transition"
-                    ) { playerVisible ->
+                        }
+                    },
+                    label = "player-screen-transition"
+                ) { playerVisible ->
                         if (playerVisible) {
                             PlayerScreen(
                                 currentTitle, currentArtist, currentAlbum, mediaController?.currentMediaItem?.mediaMetadata?.artworkUri, isPlaying, currentPosition, duration,
@@ -281,29 +294,6 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             requestPermissionAndScan()
         }
-    }
-
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isPlaying) {
-            try {
-                enterPictureInPictureMode(
-                    PictureInPictureParams.Builder()
-                        .setAspectRatio(Rational(16, 9))
-                        .build()
-                )
-            } catch (_: IllegalStateException) {
-                // Il dispositivo può non consentire PiP in questo stato.
-            }
-        }
-    }
-
-    override fun onPictureInPictureModeChanged(
-        isInPictureInPictureMode: Boolean,
-        newConfig: android.content.res.Configuration
-    ) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        inPipMode = isInPictureInPictureMode
     }
 
     override fun onStart() { super.onStart(); connectToPlayer() }
@@ -722,44 +712,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable
-private fun PipPlayerScreen(
-    title: String,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF17121F))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-            Text(
-                "IN RIPRODUZIONE",
-                color = Color(0xFFFF72AE),
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1
-            )
-            Text(
-                title,
-                color = Color.White,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        IconButton(onClick = onPrevious) {
-            Icon(Icons.Default.SkipPrevious, contentDescription = "Brano precedente", tint = Color.White)
-        }
-        IconButton(onClick = onNext) {
-            Icon(Icons.Default.SkipNext, contentDescription = "Brano successivo", tint = Color.White)
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryScreen(
@@ -915,13 +867,36 @@ private fun PlayerScreen(
     onShuffle: () -> Unit, onRepeat: () -> Unit,onShare: () -> Unit
 ) {
     var downDrag by remember { mutableFloatStateOf(0f) }
-    BoxWithConstraints(Modifier.fillMaxSize().pointerInput(Unit) {
-        detectVerticalDragGestures(
-            onVerticalDrag = { _, dy -> if (dy > 0f) downDrag += dy else downDrag = (downDrag + dy).coerceAtLeast(0f) },
-            onDragEnd = { if (downDrag > 100f) onBack(); downDrag = 0f },
-            onDragCancel = { downDrag = 0f }
-        )
-    }) {
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onVerticalDrag = { _, dy ->
+                        if (dy > 0f) {
+                            downDrag = (downDrag + dy).coerceAtLeast(0f)
+                        } else {
+                            downDrag = (downDrag + dy).coerceAtLeast(0f)
+                        }
+                    },
+                    onDragEnd = {
+                        if (downDrag > 100f) onBack()
+                        downDrag = 0f
+                    },
+                    onDragCancel = {
+                        downDrag = 0f
+                    }
+                )
+            }
+            .graphicsLayer {
+                val progress = (downDrag / 220f).coerceIn(0f, 1f)
+                translationY = downDrag
+                scaleX = 1f - progress * 0.12f
+                scaleY = 1f - progress * 0.12f
+                alpha = 1f - progress * 0.12f
+            }
+    ) {
         val compact = maxHeight < 720.dp
         val side = if (maxWidth > 700.dp) 96.dp else 24.dp
         val artSize = (maxHeight * if (compact) .34f else .43f)
