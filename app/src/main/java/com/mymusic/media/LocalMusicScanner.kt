@@ -50,7 +50,6 @@ class LocalMusicScanner(
 
             while (cursor.moveToNext()) {
                 val audioId = cursor.getLong(idColumn)
-                // MediaStore metadata wins; otherwise keep any genre already stored in Room.
                 val metadataGenre = genreByAudioId[audioId]
                 val savedGenre = existingById[audioId]?.genre
 
@@ -70,15 +69,12 @@ class LocalMusicScanner(
             }
         }
 
-        // Persist the library first: a broken/unsupported audio file must not block scanning.
+        // La libreria viene salvata anche se il riconoscimento AI non è disponibile.
         repository.saveTracks(tracks)
 
-        // Keep historical play events in sync with the current genre metadata.
-        // This must happen before every early return below, not only after AI classification.
+        // Sincronizza sempre gli eventi storici prima di qualsiasi uscita anticipata.
         repository.refreshPlayEventGenresFromTracks()
 
-        // Avoid retrying the same failed/unsupported file on every pull-to-refresh.
-        // A changed MediaStore DATE_MODIFIED value makes the track eligible again.
         val attempts = context.getSharedPreferences(GENRE_PREFS, Context.MODE_PRIVATE)
         val tracksWithoutGenre = tracks.asSequence()
             .filter { it.genre.isNullOrBlank() }
@@ -90,11 +86,8 @@ class LocalMusicScanner(
         val remainingUnclassified = tracks.count { it.genre.isNullOrBlank() }
         if (tracksWithoutGenre.isEmpty()) {
             onProgress(
-                if (remainingUnclassified == 0) {
-                    "Scansione completata"
-                } else {
-                    "Scansione completata: nessun altro brano da analizzare in questo aggiornamento"
-                }
+                if (remainingUnclassified == 0) "Scansione completata"
+                else "Scansione completata: nessun altro brano da analizzare in questo aggiornamento"
             )
             return@withContext
         }
@@ -109,7 +102,7 @@ class LocalMusicScanner(
                 "Libreria salvata; riconoscimento AI non disponibile: " +
                         (error.message ?: "errore modello")
             )
-            // Do not mark tracks as attempted: a later scan can retry after the model issue is fixed.
+            // Nessun tentativo viene marcato: una scansione successiva potrà riprovare.
             return@withContext
         }
 
@@ -121,35 +114,26 @@ class LocalMusicScanner(
 
             try {
                 val genre = classifier.classify(Uri.parse(track.uri)).trim()
-
                 if (genre.isNotBlank()) {
-                    val updated = repository.updateGenreIfEmpty(track.id, genre)
-                    if (updated > 0) {
-                        classified++
-                    }
+                    if (repository.updateGenreIfEmpty(track.id, genre) > 0) classified++
 
-                    // Record only successful, non-empty classifications. Failed attempts remain
-                    // eligible on the next scan instead of being permanently skipped.
+                    // Memorizza solo una classificazione valida: gli errori restano riprovabili.
                     attempts.edit()
                         .putLong(attemptKey(track.id), track.dateModified)
                         .apply()
                 } else {
                     failed++
-                    Log.w(TAG, "Il classificatore non ha restituito un genere per ${track.title} (${track.id})")
+                    Log.w(TAG, "Genere vuoto per ${track.title} (${track.id})")
                 }
             } catch (error: Exception) {
                 failed++
-                Log.w(
-                    TAG,
-                    "Analisi genere fallita per ${track.title} (${track.id})",
-                    error
-                )
+                Log.w(TAG, "Analisi genere fallita per ${track.title} (${track.id})", error)
             }
 
             yield()
         }
 
-        // Update events again so newly classified tracks immediately affect Wrapped statistics.
+        // I nuovi generi diventano subito disponibili alle statistiche Wrapped.
         repository.refreshPlayEventGenresFromTracks()
 
         val leftAfterBatch = (remainingUnclassified - classified).coerceAtLeast(0)
@@ -185,12 +169,10 @@ class LocalMusicScanner(
 
                 val membersUri = MediaStore.Audio.Genres.Members.getContentUri("external", genreId)
                 val memberProjection = arrayOf(MediaStore.Audio.Genres.Members.AUDIO_ID)
-
                 resolver.query(membersUri, memberProjection, null, null, null)?.use { memberCursor ->
                     val audioIdColumn = memberCursor.getColumnIndexOrThrow(
                         MediaStore.Audio.Genres.Members.AUDIO_ID
                     )
-
                     while (memberCursor.moveToNext()) {
                         val audioId = memberCursor.getLong(audioIdColumn)
                         result.getOrPut(audioId) { mutableSetOf() }.add(genreName)
@@ -206,8 +188,7 @@ class LocalMusicScanner(
 
     companion object {
         private const val TAG = "LocalMusicScanner"
-
-        // v3 invalidates the old cache, which also recorded failed AI classifications.
+        // Invalida la cache precedente, che segnava come conclusi anche i tentativi falliti.
         private const val GENRE_PREFS = "genre_ai_scan_attempts_v3"
     }
 }

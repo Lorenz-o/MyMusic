@@ -137,6 +137,13 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        // Consente alla UI edge-to-edge di estendersi anche nell'area del display cutout/notch.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
 
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
@@ -194,10 +201,7 @@ class MainActivity : ComponentActivity() {
                                 tracks = tracks,
                                 months = wrapMonths,
                                 onMonthsChange = { wrapMonths = it },
-                                onBack = { showWrappedScreen = false },
-                                onShare = {
-                                    shareWrappedSummary(wrapMonths, wrapEvents, tracks)
-                                }
+                                onBack = { showWrappedScreen = false }
                             )
                         } else {
                             LibraryScreen(
@@ -325,111 +329,6 @@ class MainActivity : ComponentActivity() {
         shuffleEnabled = c.shuffleModeEnabled
         repeatMode = c.repeatMode
     }
-    private fun shareWrappedSummary(months: Int, events: List<PlayEvent>, tracks: List<Track>) {
-        val valid = events.filter { it.counted }
-        // Total listening time includes partial sessions too, even if they are below 30 seconds.
-        val totalMs = events.sumOf { it.msPlayed.coerceAtLeast(0L) }
-        val totalMinutes = totalMs / 60_000L
-        val totalSeconds = (totalMs % 60_000L) / 1_000L
-        val topArtist = valid.groupBy { it.artist.trim() }
-            .filterKeys { it.isNotBlank() }
-            .maxByOrNull { it.value.size }?.key
-        // Preferito = brano con più tempo totale ascoltato nel periodo.
-        val topTrack = events.asSequence()
-            .filter { it.title.isNotBlank() }
-            .groupBy { it.title.trim() to it.artist.trim() }
-            .maxByOrNull { (_, plays) -> plays.sumOf { it.msPlayed } }?.key
-        val topAlbum = events.filter { it.album.isNotBlank() }
-            .groupBy { it.album.trim() }
-            .maxByOrNull { entry -> entry.value.sumOf { it.msPlayed } }?.key
-        val topGenre = calculateTopGenre(events, tracks)
-
-        val width = 1080
-        val height = 1920
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = AndroidCanvas(bitmap)
-        val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                0f, 0f, width.toFloat(), height.toFloat(),
-                intArrayOf(0xFF211044.toInt(), 0xFF76245F.toInt(), 0xFFE65378.toInt()),
-                null, Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), background)
-
-        val decoration = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22FFFFFF }
-        canvas.drawCircle(950f, 250f, 260f, decoration)
-        canvas.drawCircle(80f, 1570f, 310f, decoration)
-
-        fun text(value: String, y: Float, size: Float, color: Int = 0xFFFFFFFF.toInt(), bold: Boolean = false) {
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = color
-                textSize = size
-                textAlign = Paint.Align.CENTER
-                typeface = if (bold) Typeface.create("sans-serif", Typeface.BOLD)
-                else Typeface.create("sans-serif", Typeface.NORMAL)
-            }
-            canvas.drawText(value, width / 2f, y, paint)
-        }
-
-        fun fit(value: String, maxChars: Int = 30): String =
-            if (value.length > maxChars) value.take(maxChars - 1).trimEnd() + "…" else value
-
-        val period = if (months == 1) "ULTIMO MESE" else "ULTIMI $months MESI"
-        text("MYMUSIC", 170f, 48f, 0xFFFFD8E8.toInt(), true)
-        text("IL TUO WRAPPED", 430f, 54f, 0xFFFFFFFF.toInt(), true)
-        text(period, 500f, 34f, 0xFFFFD8E8.toInt(), true)
-
-        // The listening time is the hero statistic; no secondary technical counters are shown.
-        text("HAI ASCOLTATO", 760f, 32f, 0xFFEEDDED.toInt(), true)
-        text("%d:%02d".format(totalMinutes, totalSeconds), 930f, 150f, 0xFFFFFFFF.toInt(), true)
-        text("TEMPO DI ASCOLTO", 1000f, 34f, 0xFFFFD8E8.toInt(), true)
-
-        if (topArtist != null) {
-            text("IL TUO ARTISTA PREFERITO", 1230f, 30f, 0xFFFFD8E8.toInt(), true)
-            text(fit(topArtist, 34), 1300f, 54f, 0xFFFFFFFF.toInt(), true)
-        }
-        if (topTrack != null) {
-            text("IL TUO BRANO PREFERITO", 1460f, 30f, 0xFFFFD8E8.toInt(), true)
-            text(fit(topTrack.first, 34), 1530f, 48f, 0xFFFFFFFF.toInt(), true)
-            if (topTrack.second.isNotBlank()) text(fit(topTrack.second, 38), 1590f, 32f, 0xFFF9DCEB.toInt())
-        }
-        if (topAlbum != null) {
-            text("TOP ALBUM", 1660f, 26f, 0xFFFFD8E8.toInt(), true)
-            text(fit(topAlbum, 34), 1710f, 38f, 0xFFFFFFFF.toInt(), true)
-        }
-        if (topGenre != null) {
-            text("GENERE PIÙ ASCOLTATO", 1760f, 24f, 0xFFFFD8E8.toInt(), true)
-            text(fit(topGenre, 34), 1805f, 34f, 0xFFFFFFFF.toInt(), true)
-        }
-        if (valid.isEmpty()) {
-            text("IL TUO VIAGGIO MUSICALE", 1260f, 34f, 0xFFFFD8E8.toInt(), true)
-            text("INIZIA QUI", 1330f, 58f, 0xFFFFFFFF.toInt(), true)
-        }
-        try {
-            val directory = File(cacheDir, "wrapped").apply { mkdirs() }
-            val imageFile = File.createTempFile(
-                "mymusic-wrap-",
-                ".png",
-                directory
-            )
-            FileOutputStream(imageFile).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            val imageUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", imageFile)
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "image/png"
-                putExtra(Intent.EXTRA_STREAM, imageUri)
-                putExtra(Intent.EXTRA_TITLE, "Il mio MyMusic Wrapped")
-                clipData = ClipData.newUri(contentResolver, "MyMusic Wrapped", imageUri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            startActivity(Intent.createChooser(shareIntent, "Condividi il tuo Wrap"))
-        } catch (e: Exception) {
-            statusText = "Impossibile creare la scheda da condividere: ${e.localizedMessage ?: "errore"}"
-        } finally {
-            bitmap.recycle()
-        }
-    }
-
     private fun shareTrackImage(
         title: String,
         artist: String,
@@ -680,9 +579,9 @@ private fun LibraryScreen(
 
     val screenWidth = LocalConfiguration.current.screenWidthDp
     val horizontalPadding = if (screenWidth >= 700) 40.dp else 20.dp
-    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = horizontalPadding)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = horizontalPadding)) {
         Row(
-            Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 18.dp),
+            Modifier.fillMaxWidth().statusBarsPadding().padding(top = 12.dp, bottom = 18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Musica", style = MaterialTheme.typography.headlineLarge, fontSize = if (screenWidth >= 700) 38.sp else 30.sp,
@@ -787,7 +686,7 @@ private fun LibraryScreen(
             onMiniPlayerClick,
             onPlayPause
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
     }
 }
 
@@ -816,9 +715,10 @@ private fun PlayerScreen(
 ) {
     var downDrag by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
+    var isDismissing by remember { mutableStateOf(false) }
 
     val animatedDrag by animateFloatAsState(
-        targetValue = if (isDragging) downDrag else 0f,
+        targetValue = if (isDragging || isDismissing) downDrag else 0f,
         animationSpec = spring(
             dampingRatio = 0.82f,
             stiffness = 420f
@@ -826,11 +726,10 @@ private fun PlayerScreen(
         label = "player-dismiss"
     )
 
-    val visualDrag = if (isDragging) downDrag else animatedDrag
+    val visualDrag = if (isDragging || isDismissing) downDrag else animatedDrag
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .background(Color.Black)
             .pointerInput(onBack) {
                 val dismissThreshold = maxOf(
                     size.height * 0.18f,
@@ -849,13 +748,16 @@ private fun PlayerScreen(
                         val shouldDismiss = downDrag >= dismissThreshold
 
                         isDragging = false
-                        downDrag = 0f
-
-                        if (shouldDismiss) onBack()
+                        if (shouldDismiss) {
+                            isDismissing = true
+                            onBack()
+                        } else {
+                            downDrag = 0f
+                        }
                     },
                     onDragCancel = {
                         isDragging = false
-                        downDrag = 0f
+                        if (!isDismissing) downDrag = 0f
                     }
                 )
             }
@@ -866,6 +768,7 @@ private fun PlayerScreen(
                 scaleY = 1f - progress * 0.12f
                 alpha = 1f - progress * 0.12f
             }
+            .background(Color.Black)
     ) {
         val compact = maxHeight < 720.dp
         val side = if (maxWidth > 700.dp) 96.dp else 24.dp
@@ -874,6 +777,7 @@ private fun PlayerScreen(
         Column(
             Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(
                     horizontal = side,
                     vertical = if (compact) 10.dp else 24.dp
@@ -888,7 +792,8 @@ private fun PlayerScreen(
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onShare) {
                     Icon(Icons.Default.Share, contentDescription = "Condividi brano")
-                }            }
+                }
+            }
             Spacer(Modifier.height(if (compact) 8.dp else 20.dp))
             Surface(
                 Modifier.size(artSize).pointerInput(Unit) {
@@ -1037,8 +942,7 @@ private fun WrappedScreen(
     tracks: List<Track>,
     months: Int,
     onMonthsChange: (Int) -> Unit,
-    onBack: () -> Unit,
-    onShare: () -> Unit
+    onBack: () -> Unit
 ) {
     val valid = events.filter { it.counted }
     val totalMs = events.sumOf { it.msPlayed.coerceAtLeast(0L) }
@@ -1068,7 +972,6 @@ private fun WrappedScreen(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Indietro") }
                 Text("Il tuo Wrap", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-                IconButton(onClick = onShare) { Icon(Icons.Default.Share, "Condividi") }
             }
         }
         item {
@@ -1128,9 +1031,12 @@ private fun calculateTopGenre(
     val totals = mutableMapOf<String, Long>()
 
     events.forEach { event ->
-        val rawGenre = genreByTrackId[event.trackId]
+        // Il genere salvato nell'evento rappresenta quello del brano al momento
+        // dell'ascolto; usa il catalogo corrente solo come fallback per gli eventi storici.
+        val rawGenre = event.genre
             ?.takeIf { it.isNotBlank() }
-            ?: event.genre?.takeIf { it.isNotBlank() }
+            ?: genreByTrackId[event.trackId]
+                ?.takeIf { it.isNotBlank() }
             ?: return@forEach
 
         val genres = rawGenre
@@ -1153,9 +1059,14 @@ private fun calculateTopGenre(
 
         if (genres.isEmpty()) return@forEach
 
-        val weight = event.msPlayed.coerceAtLeast(0L) / genres.size
+        val listenedMs = event.msPlayed.coerceAtLeast(0L)
+        if (listenedMs <= 0L) return@forEach
 
-        genres.forEach { genre ->
+        val baseWeight = listenedMs / genres.size
+        val remainder = (listenedMs % genres.size).toInt()
+
+        genres.forEachIndexed { index, genre ->
+            val weight = baseWeight + if (index < remainder) 1L else 0L
             totals[genre] = (totals[genre] ?: 0L) + weight
         }
     }
