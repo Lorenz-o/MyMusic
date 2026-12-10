@@ -41,7 +41,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.input.TextFieldValue
+import android.graphics.Rect
+import android.graphics.RectF
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -215,6 +216,14 @@ class MainActivity : ComponentActivity() {
                                         }
                                         repeatMode = it.repeatMode
                                     }
+                                },
+                                onShare = {
+                                    shareTrackImage(
+                                        currentTitle,
+                                        currentArtist,
+                                        currentAlbum,
+                                        mediaController?.currentMediaItem?.mediaMetadata?.artworkUri
+                                    )
                                 }
                             )
                         } else if (showWrappedScreen) {
@@ -482,6 +491,130 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent.createChooser(shareIntent, "Condividi il tuo Wrap"))
         } catch (e: Exception) {
             statusText = "Impossibile creare la scheda da condividere: ${e.localizedMessage ?: "errore"}"
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun shareTrackImage(
+        title: String,
+        artist: String,
+        album: String,
+        artworkUri: Uri?
+    ) {
+        val width = 1080
+        val height = 1350
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = AndroidCanvas(bitmap)
+
+        try {
+            val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, width.toFloat(), height.toFloat(),
+                    intArrayOf(
+                        0xFF211044.toInt(),
+                        0xFF76245F.toInt(),
+                        0xFFE65378.toInt()
+                    ),
+                    null,
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), background)
+
+            fun drawText(
+                value: String,
+                y: Float,
+                size: Float,
+                color: Int = 0xFFFFFFFF.toInt(),
+                bold: Boolean = false
+            ) {
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = color
+                    textSize = size
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.create(
+                        "sans-serif",
+                        if (bold) Typeface.BOLD else Typeface.NORMAL
+                    )
+                }
+                canvas.drawText(value, width / 2f, y, paint)
+            }
+
+            fun fit(value: String, maxChars: Int = 32): String =
+                if (value.length > maxChars) {
+                    value.take(maxChars - 1).trimEnd() + "…"
+                } else {
+                    value
+                }
+
+            drawText("MYMUSIC", 130f, 48f, 0xFFFFD8E8.toInt(), true)
+            drawText("LA MIA MUSICA", 205f, 30f, 0xFFFFFFFF.toInt(), true)
+
+            val cover = artworkUri?.let { uri ->
+                runCatching {
+                    contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it)
+                    }
+                }.getOrNull()
+            }
+
+            if (cover != null) {
+                val side = minOf(cover.width, cover.height)
+                val left = (cover.width - side) / 2
+                val top = (cover.height - side) / 2
+
+                val source = Rect(left, top, left + side, top + side)
+                val destination = RectF(150f, 270f, 930f, 1050f)
+
+                canvas.drawBitmap(
+                    cover,
+                    source,
+                    destination,
+                    Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                )
+                cover.recycle()
+            } else {
+                drawText("♫", 760f, 300f, 0xFFFFFFFF.toInt(), true)
+            }
+
+            drawText(fit(title, 34), 1150f, 54f, 0xFFFFFFFF.toInt(), true)
+            drawText(fit(artist, 42), 1220f, 38f, 0xFFFFD8E8.toInt())
+
+            if (album.isNotBlank()) {
+                drawText(fit(album, 42), 1270f, 28f, 0xFFEEDDED.toInt())
+            }
+
+            val directory = File(cacheDir, "wrapped").apply { mkdirs() }
+            val imageFile = File(directory, "mymusic-track.png")
+
+            FileOutputStream(imageFile).use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+
+            val imageUri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                imageFile
+            )
+
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, imageUri)
+                putExtra(Intent.EXTRA_TITLE, "Sto ascoltando $title")
+                clipData = ClipData.newUri(
+                    contentResolver,
+                    "MyMusic - $title",
+                    imageUri
+                )
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+
+            startActivity(
+                Intent.createChooser(shareIntent, "Condividi questo brano")
+            )
+        } catch (e: Exception) {
+            statusText = "Impossibile condividere il brano: ${e.localizedMessage ?: "errore"}"
         } finally {
             bitmap.recycle()
         }
@@ -779,7 +912,7 @@ private fun PlayerScreen(
     title: String, artist: String, album: String, artworkUri: Uri?, isPlaying: Boolean, position: Long, duration: Long,
     shuffleEnabled: Boolean, repeatMode: Int, onBack: () -> Unit, onPlayPause: () -> Unit,
     onPrevious: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit,
-    onShuffle: () -> Unit, onRepeat: () -> Unit
+    onShuffle: () -> Unit, onRepeat: () -> Unit,onShare: () -> Unit
 ) {
     var downDrag by remember { mutableFloatStateOf(0f) }
     BoxWithConstraints(Modifier.fillMaxSize().pointerInput(Unit) {
@@ -800,8 +933,10 @@ private fun PlayerScreen(
                 Spacer(Modifier.width(48.dp))
                 Spacer(Modifier.weight(1f))
                 Text("IN RIPRODUZIONE", style = MaterialTheme.typography.labelMedium)
-                Spacer(Modifier.weight(1f)); Spacer(Modifier.width(48.dp))
-            }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onShare) {
+                    Icon(Icons.Default.Share, contentDescription = "Condividi brano")
+                }            }
             Spacer(Modifier.height(if (compact) 8.dp else 20.dp))
             Surface(
                 Modifier.size(artSize).pointerInput(Unit) {
