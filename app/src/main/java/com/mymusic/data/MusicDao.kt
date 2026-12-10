@@ -18,6 +18,12 @@ interface MusicDao {
  @Query("SELECT * FROM tracks WHERE id = :id")
  suspend fun getTrack(id: Long): Track?
 
+ @Query("SELECT * FROM tracks")
+ suspend fun getAllTracksOnce(): List<Track>
+
+ @Query("UPDATE tracks SET genre = :genre WHERE id = :id AND (genre IS NULL OR TRIM(genre) = '')")
+ suspend fun updateGenreIfEmpty(id: Long, genre: String): Int
+
  @Query("SELECT * FROM tracks WHERE folderPath = :path ORDER BY title")
  fun getTracksInFolder(path: String): Flow<List<Track>>
 

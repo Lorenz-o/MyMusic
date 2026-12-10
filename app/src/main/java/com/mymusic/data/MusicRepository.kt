@@ -16,6 +16,10 @@ class MusicRepository(private val dao: MusicDao) {
 
  suspend fun getTrack(id: Long) = dao.getTrack(id)
 
+ suspend fun getAllTracksOnce() = dao.getAllTracksOnce()
+
+ suspend fun updateGenreIfEmpty(id: Long, genre: String) = dao.updateGenreIfEmpty(id, genre)
+
  suspend fun savePlayEvent(event: PlayEvent) = dao.insertPlayEvent(event)
 
  fun getEventsBetween(start: Long, end: Long) =

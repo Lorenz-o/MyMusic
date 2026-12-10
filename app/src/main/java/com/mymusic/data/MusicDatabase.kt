@@ -8,7 +8,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
  entities = [Track::class, PlayEvent::class],
  version = 2,
- exportSchema = true
+ exportSchema = false
 )
 abstract class MusicDatabase : RoomDatabase() {
 
