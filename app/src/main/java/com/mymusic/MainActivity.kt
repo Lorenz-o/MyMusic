@@ -102,6 +102,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 class MainActivity : ComponentActivity() {
     private lateinit var scanner: LocalMusicScanner
     private lateinit var repository: MusicRepository
@@ -889,31 +891,52 @@ private fun PlayerScreen(
     onShuffle: () -> Unit, onRepeat: () -> Unit,onShare: () -> Unit
 ) {
     var downDrag by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
 
+    val animatedDrag by animateFloatAsState(
+        targetValue = if (isDragging) downDrag else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.82f,
+            stiffness = 420f
+        ),
+        label = "player-dismiss"
+    )
+
+    val visualDrag = if (isDragging) downDrag else animatedDrag
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
+            .pointerInput(onBack) {
+                val dismissThreshold = maxOf(
+                    size.height * 0.18f,
+                    120.dp.toPx()
+                )
+
                 detectVerticalDragGestures(
-                    onVerticalDrag = { _, dy ->
-                        if (dy > 0f) {
-                            downDrag = (downDrag + dy).coerceAtLeast(0f)
-                        } else {
-                            downDrag = (downDrag + dy).coerceAtLeast(0f)
-                        }
+                    onDragStart = {
+                        isDragging = true
+                    },
+                    onVerticalDrag = { change, dy ->
+                        change.consume()
+                        downDrag = (downDrag + dy).coerceAtLeast(0f)
                     },
                     onDragEnd = {
-                        if (downDrag > 100f) onBack()
+                        val shouldDismiss = downDrag >= dismissThreshold
+
+                        isDragging = false
                         downDrag = 0f
+
+                        if (shouldDismiss) onBack()
                     },
                     onDragCancel = {
+                        isDragging = false
                         downDrag = 0f
                     }
                 )
             }
             .graphicsLayer {
-                val progress = (downDrag / 220f).coerceIn(0f, 1f)
-                translationY = downDrag
+                val progress = (visualDrag / 220f).coerceIn(0f, 1f)
+                translationY = visualDrag
                 scaleX = 1f - progress * 0.12f
                 scaleY = 1f - progress * 0.12f
                 alpha = 1f - progress * 0.12f
