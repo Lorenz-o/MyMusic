@@ -19,10 +19,13 @@ import com.mymusic.MainActivity
 import com.mymusic.data.MusicDatabase
 import com.mymusic.data.MusicRepository
 import com.mymusic.data.PlayEvent
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class MusicPlayerService : MediaSessionService() {
 
@@ -32,6 +35,7 @@ class MusicPlayerService : MediaSessionService() {
  private lateinit var repository: MusicRepository
  private val persistenceScope =
   CoroutineScope(SupervisorJob() + Dispatchers.IO)
+ private val persistenceMutex = Mutex()
 
  private val playbackPrefs by lazy {
   getSharedPreferences("mymusic_last_playback", MODE_PRIVATE)
@@ -44,6 +48,9 @@ class MusicPlayerService : MediaSessionService() {
  private var activeMsPlayed = 0L
  private var lastPlaybackTick = 0L
  private var lastPlaybackPosition = 0L
+ private var lastPersistedMs = 0L
+ private var activeEventReady:
+         CompletableDeferred<Pair<Long, Long>?>? = null
 
  private val progressRunnable = object : Runnable {
   override fun run() {
@@ -124,42 +131,115 @@ class MusicPlayerService : MediaSessionService() {
   val now = SystemClock.elapsedRealtime()
   val position = activePlayer.currentPosition.coerceAtLeast(0L)
 
-  // Accumula l'ultimo intervallo della traccia precedente.
-  if (activeMediaId != null &&
-   activeMediaId == mediaId &&
-   lastPlaybackTick > 0L
-  ) {
-   val elapsed = (now - lastPlaybackTick).coerceAtLeast(0L)
-   val delta = (position - lastPlaybackPosition).coerceAtLeast(0L)
+  // Aggiorna il tempo della sessione già attiva.
+  if (activeMediaId != null && activeMediaId == mediaId) {
+   if (lastPlaybackTick > 0L) {
+    val elapsed = (now - lastPlaybackTick).coerceAtLeast(0L)
+    val delta = (position - lastPlaybackPosition)
+     .coerceAtLeast(0L)
 
-   activeMsPlayed += delta.coerceAtMost(elapsed + 250L)
+    // Evita di conteggiare salti in avanti dovuti al seek.
+    activeMsPlayed += delta.coerceAtMost(elapsed + 50L)
+   }
+
+   lastPlaybackTick = now
+   lastPlaybackPosition = position
+
+   if (!activePlayer.isPlaying) {
+    finishPlayEvent()
+    return
+   }
+
+   // Aggiorna Room circa una volta al secondo.
+   if (activeMsPlayed - lastPersistedMs >= DB_UPDATE_INTERVAL_MS) {
+    lastPersistedMs = activeMsPlayed
+    persistProgress(
+     activeEventReady,
+     activeMsPlayed
+    )
+   }
+   return
   }
 
-  // Chiude la sessione se il brano è cambiato o la riproduzione è ferma.
-  if (activeMediaId != null &&
-   (activeMediaId != mediaId || !activePlayer.isPlaying)
-  ) {
+  // Il brano è cambiato: chiude la sessione precedente.
+  if (activeMediaId != null) {
    finishPlayEvent()
   }
 
-  // Avvia o aggiorna la sessione del brano corrente.
+  // Avvia una nuova sessione solo durante la riproduzione effettiva.
   if (activePlayer.isPlaying && !mediaId.isNullOrBlank()) {
-   if (activeMediaId == null) {
-    activeMediaId = mediaId
-    activeStartedAt = System.currentTimeMillis()
-    activeMsPlayed = 0L
-   }
+   startPlayEvent(mediaId, now, position)
+  }
+ }
 
-   if (activeMediaId == mediaId) {
-    lastPlaybackTick = now
-    lastPlaybackPosition = position
+ private fun startPlayEvent(
+  mediaId: String,
+  now: Long,
+  position: Long
+ ) {
+  val trackId = mediaId.toLongOrNull() ?: return
+  val startedAt = System.currentTimeMillis()
+  val ready = CompletableDeferred<Pair<Long, Long>?>()
+
+  activeMediaId = mediaId
+  activeStartedAt = startedAt
+  activeMsPlayed = 0L
+  lastPlaybackTick = now
+  lastPlaybackPosition = position
+  lastPersistedMs = 0L
+  activeEventReady = ready
+
+  persistenceScope.launch {
+   val result = runCatching {
+    val track = repository.getTrack(trackId)
+     ?: return@runCatching null
+
+    val eventId = repository.insertPlayEvent(
+     PlayEvent(
+      trackId = track.id,
+      title = track.title,
+      artist = track.artist,
+      album = track.album,
+      genre = track.genre,
+      folderPath = track.folderPath,
+      startedAt = startedAt,
+      msPlayed = 0L,
+      counted = false,
+      completed = false
+     )
+    )
+
+    eventId to track.durationMs
+   }.getOrNull()
+
+   ready.complete(result)
+  }
+ }
+
+ private fun persistProgress(
+  ready: CompletableDeferred<Pair<Long, Long>?>?,
+  listenedMs: Long
+ ) {
+  if (ready == null) return
+
+  persistenceScope.launch {
+   persistenceMutex.withLock {
+    val info = ready.await() ?: return@withLock
+    val (eventId, durationMs) = info
+
+    repository.updatePlayEventProgress(
+     eventId = eventId,
+     msPlayed = listenedMs,
+     counted = listenedMs >= MIN_COUNTED_MS,
+     completed = durationMs > 0L &&
+             listenedMs >= durationMs * 0.9
+    )
    }
   }
  }
 
  private fun finishPlayEvent() {
-  val id = activeMediaId?.toLongOrNull()
-  val startedAt = activeStartedAt
+  val ready = activeEventReady
   val listened = activeMsPlayed
 
   activeMediaId = null
@@ -167,32 +247,13 @@ class MusicPlayerService : MediaSessionService() {
   activeMsPlayed = 0L
   lastPlaybackTick = 0L
   lastPlaybackPosition = 0L
+  lastPersistedMs = 0L
+  activeEventReady = null
 
-  if (id == null || listened <= 0L) return
+  if (ready == null || listened <= 0L) return
 
-  persistenceScope.launch {
-   val track = runCatching {
-    repository.getTrack(id)
-   }.getOrNull() ?: return@launch
-
-   val completed = track.durationMs > 0L &&
-           listened >= track.durationMs * 0.9
-
-   repository.savePlayEvent(
-    PlayEvent(
-     trackId = track.id,
-     title = track.title,
-     artist = track.artist,
-     album = track.album,
-     genre = track.genre,
-     folderPath = track.folderPath,
-     startedAt = startedAt,
-     msPlayed = listened,
-     counted = listened >= 30_000L,
-     completed = completed
-    )
-   )
-  }
+  // Scrive il valore finale prima di considerare conclusa la sessione.
+  persistProgress(ready, listened)
  }
 
  private fun savePlaybackState(activePlayer: Player) {
@@ -255,7 +316,6 @@ class MusicPlayerService : MediaSessionService() {
    savePlaybackState(it)
   }
 
-  // La sessione viene salvata anche se il servizio viene arrestato.
   finishPlayEvent()
 
   mediaSession?.release()
@@ -269,6 +329,8 @@ class MusicPlayerService : MediaSessionService() {
 
  companion object {
   private const val PROGRESS_INTERVAL_MS = 300L
+  private const val DB_UPDATE_INTERVAL_MS = 1_000L
+  private const val MIN_COUNTED_MS = 30_000L
 
   private const val KEY_MEDIA_ID = "media_id"
   private const val KEY_URI = "uri"

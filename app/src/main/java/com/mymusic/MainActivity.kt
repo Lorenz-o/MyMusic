@@ -147,7 +147,8 @@ class MainActivity : ComponentActivity() {
                     wrapStart,
                     Long.MAX_VALUE
                 )
-            }            val wrapEvents by wrapEventsFlow.collectAsState(initial = emptyList())
+            }
+            val wrapEvents by wrapEventsFlow.collectAsState(initial = emptyList())
             val folderFlow = remember(selectedFolderPath) {
                 selectedFolderPath?.let(repository::getTracksInFolder) ?: flowOf(emptyList<Track>())
             }
