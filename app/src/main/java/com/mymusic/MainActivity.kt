@@ -17,9 +17,11 @@ import android.os.SystemClock
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.app.PictureInPictureParams
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -88,7 +90,9 @@ import com.mymusic.data.PlayEvent
 import com.mymusic.data.Track
 import com.mymusic.media.LocalMusicScanner
 import com.mymusic.player.MusicPlayerService
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.flowOf
@@ -97,6 +101,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private lateinit var scanner: LocalMusicScanner
     private lateinit var repository: MusicRepository
+    private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var mediaController by mutableStateOf<MediaController?>(null)
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var statusText by mutableStateOf("")
@@ -106,6 +111,7 @@ class MainActivity : ComponentActivity() {
     private var isPlaying by mutableStateOf(false)
     private var showPlayerScreen by mutableStateOf(false)
     private var showWrappedScreen by mutableStateOf(false)
+    private var inPipMode by mutableStateOf(false)
     private var activeMediaId: String? = null
     private var activeStartedAt: Long = 0L
     private var activeMsPlayed: Long = 0L
@@ -164,7 +170,13 @@ class MainActivity : ComponentActivity() {
                     while (true) { updatePlayerState(); delay(300) }
                 }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    AnimatedContent(
+                    if (inPipMode) {
+                        PipPlayerScreen(
+                            title = currentTitle,
+                            onPrevious = { mediaController?.seekToPreviousMediaItem() },
+                            onNext = { mediaController?.seekToNextMediaItem() }
+                        )
+                    } else AnimatedContent(
                         targetState = showPlayerScreen,
                         transitionSpec = {
                             if (targetState) {
@@ -216,9 +228,13 @@ class MainActivity : ComponentActivity() {
                         } else {
                             LibraryScreen(
                                 tracks, folders, selectedFolderPath, folderTracks,
-                                statusText.startsWith("Scansione"), statusText,
+                                statusText == "Scansione in corso…",
                                 currentTitle, currentArtist, isPlaying, mediaController != null,
-                                onCreateWrap = { showWrappedScreen = true },
+                                onCreateWrap = {
+                                    // Save the current listening session before calculating Wrapped.
+                                    finishPlayEvent()
+                                    showWrappedScreen = true
+                                },
                                 onScan = { requestPermissionAndScan() },
                                 onFolderClick = { selectedFolderPath = it },
                                 onBackToFolders = { selectedFolderPath = null },
@@ -234,6 +250,29 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isPlaying) {
+            try {
+                enterPictureInPictureMode(
+                    PictureInPictureParams.Builder()
+                        .setAspectRatio(Rational(16, 9))
+                        .build()
+                )
+            } catch (_: IllegalStateException) {
+                // Il dispositivo può non consentire PiP in questo stato.
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPipMode = isInPictureInPictureMode
     }
 
     override fun onStart() { super.onStart(); connectToPlayer() }
@@ -304,7 +343,8 @@ class MainActivity : ComponentActivity() {
         activeMsPlayed = 0L
         lastPlaybackTick = 0L
         if (id == null || listened <= 0L) return
-        lifecycleScope.launch {
+        // lifecycleScope is cancelled during onDestroy(); keep this final Room write alive.
+        persistenceScope.launch {
             val track = runCatching { repository.getTrack(id) }.getOrNull() ?: return@launch
             val completed = track.durationMs > 0L && listened >= track.durationMs * 0.9
             repository.savePlayEvent(
@@ -327,7 +367,7 @@ class MainActivity : ComponentActivity() {
     private fun shareWrappedSummary(months: Int, events: List<PlayEvent>) {
         val valid = events.filter { it.counted }
         // Total listening time includes partial sessions too, even if they are below 30 seconds.
-        val totalMinutes = events.sumOf { it.msPlayed } / 60_000L
+        val totalMinutes = (events.sumOf { it.msPlayed } + 30_000L) / 60_000L
         val topArtist = valid.groupBy { it.artist.trim() }
             .filterKeys { it.isNotBlank() }
             .maxByOrNull { it.value.size }?.key
@@ -457,14 +497,48 @@ class MainActivity : ComponentActivity() {
     private fun scanMusic() {
         lifecycleScope.launch {
             statusText = "Scansione in corso…"
-            try {
-                scanner.scan { message ->
-                    withContext(Dispatchers.Main) { statusText = message }
-                }
-                statusText = ""
-            } catch (e: Exception) {
+            try { scanner.scan(); statusText = "" }
+            catch (e: Exception) {
                 statusText = "Errore durante la scansione: ${e.localizedMessage ?: "errore sconosciuto"}"
             }
+        }
+    }
+}
+
+@Composable
+private fun PipPlayerScreen(
+    title: String,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF17121F))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+            Text(
+                "IN RIPRODUZIONE",
+                color = Color(0xFFFF72AE),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1
+            )
+            Text(
+                title,
+                color = Color.White,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = onPrevious) {
+            Icon(Icons.Default.SkipPrevious, contentDescription = "Brano precedente", tint = Color.White)
+        }
+        IconButton(onClick = onNext) {
+            Icon(Icons.Default.SkipNext, contentDescription = "Brano successivo", tint = Color.White)
         }
     }
 }
@@ -473,7 +547,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LibraryScreen(
     tracks: List<Track>, folders: List<String>, selectedFolderPath: String?,
-    folderTracks: List<Track>, isScanning: Boolean, scanStatus: String, currentTitle: String,
+    folderTracks: List<Track>, isScanning: Boolean, currentTitle: String,
     currentArtist: String, isPlaying: Boolean, hasController: Boolean,
     onCreateWrap: () -> Unit, onScan: () -> Unit, onFolderClick: (String) -> Unit, onBackToFolders: () -> Unit,
     onTrackClick: (Track) -> Unit, onMiniPlayerClick: () -> Unit,
@@ -515,17 +589,7 @@ private fun LibraryScreen(
             }
         }
 
-        if (isScanning) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(
-                scanStatus,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 5.dp)
-            )
-        }
+        if (isScanning) LinearProgressIndicator(Modifier.fillMaxWidth())
 
         if (selectedFolderPath == null && searchText.isBlank()) {
             Text("Elenco cartelle", style = MaterialTheme.typography.titleLarge)
@@ -751,7 +815,7 @@ private fun WrappedScreen(
     onBack: () -> Unit, onShare: () -> Unit
 ) {
     val valid = events.filter { it.counted }
-    val totalMinutes = events.sumOf { it.msPlayed } / 60_000L
+    val totalMinutes = (events.sumOf { it.msPlayed } + 30_000L) / 60_000L
     val topArtist = valid.groupBy { it.artist.trim() }.filterKeys { it.isNotBlank() }
         .maxByOrNull { it.value.size }
     val topTrack = valid.groupBy { it.title.trim() to it.artist.trim() }
