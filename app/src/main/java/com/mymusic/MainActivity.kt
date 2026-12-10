@@ -119,6 +119,8 @@ class MainActivity : ComponentActivity() {
     private var activeStartedAt: Long = 0L
     private var activeMsPlayed: Long = 0L
     private var lastPlaybackTick: Long = 0L
+
+    private var lastPlaybackPosition: Long = 0L
     private var currentPosition by mutableLongStateOf(0L)
     private var duration by mutableLongStateOf(0L)
     private var shuffleEnabled by mutableStateOf(false)
@@ -335,39 +337,52 @@ class MainActivity : ComponentActivity() {
     private fun recordPlaybackProgress(c: MediaController) {
         val mediaId = c.currentMediaItem?.mediaId
         val now = SystemClock.elapsedRealtime()
+        val position = c.currentPosition.coerceAtLeast(0L)
+
         if (activeMediaId != null && (activeMediaId != mediaId || !c.isPlaying)) {
             finishPlayEvent()
         }
+
         if (c.isPlaying && !mediaId.isNullOrBlank()) {
             if (activeMediaId == null) {
                 activeMediaId = mediaId
                 activeStartedAt = System.currentTimeMillis()
                 activeMsPlayed = 0L
                 lastPlaybackTick = now
+                lastPlaybackPosition = position
             } else if (activeMediaId == mediaId && lastPlaybackTick > 0L) {
-                activeMsPlayed += (now - lastPlaybackTick).coerceAtLeast(0L)
+                val elapsed = (now - lastPlaybackTick).coerceAtLeast(0L)
+                val positionDelta = (position - lastPlaybackPosition).coerceAtLeast(0L)
+
+                // Conta solo l'avanzamento reale del brano.
+                // Il piccolo margine assorbe le differenze tra i campionamenti.
+                activeMsPlayed += positionDelta.coerceAtMost(elapsed + 250L)
+
                 lastPlaybackTick = now
+                lastPlaybackPosition = position
             }
         }
     }
-
     private fun finishPlayEvent() {
-        // Include the final fraction of playback since the last 300 ms sampling tick.
-        if (activeMediaId != null && lastPlaybackTick > 0L) {
-            activeMsPlayed += (SystemClock.elapsedRealtime() - lastPlaybackTick).coerceAtLeast(0L)
-        }
         val id = activeMediaId?.toLongOrNull()
         val startedAt = activeStartedAt
         val listened = activeMsPlayed
+
         activeMediaId = null
         activeStartedAt = 0L
         activeMsPlayed = 0L
         lastPlaybackTick = 0L
+        lastPlaybackPosition = 0L
+
         if (id == null || listened <= 0L) return
-        // lifecycleScope is cancelled during onDestroy(); keep this final Room write alive.
+
         persistenceScope.launch {
-            val track = runCatching { repository.getTrack(id) }.getOrNull() ?: return@launch
-            val completed = track.durationMs > 0L && listened >= track.durationMs * 0.9
+            val track = runCatching { repository.getTrack(id) }.getOrNull()
+                ?: return@launch
+
+            val completed = track.durationMs > 0L &&
+                    listened >= track.durationMs * 0.9
+
             repository.savePlayEvent(
                 PlayEvent(
                     trackId = track.id,
@@ -388,7 +403,9 @@ class MainActivity : ComponentActivity() {
     private fun shareWrappedSummary(months: Int, events: List<PlayEvent>, tracks: List<Track>) {
         val valid = events.filter { it.counted }
         // Total listening time includes partial sessions too, even if they are below 30 seconds.
-        val totalMinutes = (events.sumOf { it.msPlayed } + 30_000L) / 60_000L
+        val totalMs = events.sumOf { it.msPlayed.coerceAtLeast(0L) }
+        val totalMinutes = totalMs / 60_000L
+        val totalSeconds = (totalMs % 60_000L) / 1_000L
         val topArtist = valid.groupBy { it.artist.trim() }
             .filterKeys { it.isNotBlank() }
             .maxByOrNull { it.value.size }?.key
@@ -440,8 +457,8 @@ class MainActivity : ComponentActivity() {
 
         // The listening time is the hero statistic; no secondary technical counters are shown.
         text("HAI ASCOLTATO", 760f, 32f, 0xFFEEDDED.toInt(), true)
-        text(totalMinutes.toString(), 930f, 150f, 0xFFFFFFFF.toInt(), true)
-        text("MINUTI ASCOLTATI", 1000f, 34f, 0xFFFFD8E8.toInt(), true)
+        text("%d:%02d".format(totalMinutes, totalSeconds), 930f, 150f, 0xFFFFFFFF.toInt(), true)
+        text("TEMPO DI ASCOLTO", 1000f, 34f, 0xFFFFD8E8.toInt(), true)
 
         if (topArtist != null) {
             text("IL TUO ARTISTA PREFERITO", 1230f, 30f, 0xFFFFD8E8.toInt(), true)
@@ -464,11 +481,13 @@ class MainActivity : ComponentActivity() {
             text("IL TUO VIAGGIO MUSICALE", 1260f, 34f, 0xFFFFD8E8.toInt(), true)
             text("INIZIA QUI", 1330f, 58f, 0xFFFFFFFF.toInt(), true)
         }
-        text("CREATO CON MYMUSIC", 1780f, 28f, 0xFFEEDDED.toInt(), true)
-
         try {
             val directory = File(cacheDir, "wrapped").apply { mkdirs() }
-            val imageFile = File(directory, "mymusic-wrap.png")
+            val imageFile = File.createTempFile(
+                "mymusic-wrap-",
+                ".png",
+                directory
+            )
             FileOutputStream(imageFile).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             val imageUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", imageFile)
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -576,8 +595,11 @@ class MainActivity : ComponentActivity() {
             }
 
             val directory = File(cacheDir, "wrapped").apply { mkdirs() }
-            val imageFile = File(directory, "mymusic-track.png")
-
+            val imageFile = File.createTempFile(
+                "mymusic-track-",
+                ".png",
+                directory
+            )
             FileOutputStream(imageFile).use {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
             }
@@ -1064,7 +1086,10 @@ private fun WrappedScreen(
     onShare: () -> Unit
 ) {
     val valid = events.filter { it.counted }
-    val totalMinutes = (events.sumOf { it.msPlayed } + 30_000L) / 60_000L
+    val totalMs = events.sumOf { it.msPlayed.coerceAtLeast(0L) }
+    val totalMinutes = totalMs / 60_000L
+    val totalSeconds = (totalMs % 60_000L) / 1_000L
+    val listeningTime = "%d min %02d sec".format(totalMinutes, totalSeconds)
     val topArtist = valid.groupBy { it.artist.trim() }.filterKeys { it.isNotBlank() }
         .maxByOrNull { it.value.size }
     // Stesso criterio dell'immagine condivisa: somma dei millisecondi per brano.
@@ -1109,8 +1134,7 @@ private fun WrappedScreen(
             }
         }
         item {
-            StatCard("MINUTI ASCOLTATI", totalMinutes.toString(), Modifier.fillMaxWidth(), Color(0xFF9D7BFF))
-        }
+            StatCard("TEMPO DI ASCOLTO", listeningTime, Modifier.fillMaxWidth(), Color(0xFF9D7BFF))        }
         item { WrappedHighlight("IL TUO ARTISTA PREFERITO", topArtist?.key ?: "Ancora da scoprire", "", "♬") }
         item { WrappedHighlight("IL TUO BRANO PREFERITO", topTrack?.key?.first ?: "Nessun brano ancora", topTrack?.key?.second ?: "", "♫") }
         item { WrappedHighlight("TOP ALBUM", topAlbum?.key ?: "—", "", "▣") }
@@ -1146,20 +1170,52 @@ private fun calculateTopGenre(
     tracks: List<Track>
 ): String? {
     val genreByTrackId = tracks.associate { it.id to it.genre }
+    val totals = mutableMapOf<String, Long>()
 
-    return events.mapNotNull { event ->
-        val genre = event.genre
-            ?.trim()
+    events.forEach { event ->
+        val rawGenre = event.genre
             ?.takeIf { it.isNotBlank() }
             ?: genreByTrackId[event.trackId]
-                ?.trim()
                 ?.takeIf { it.isNotBlank() }
+            ?: return@forEach
 
-        genre?.let { it to event.msPlayed }
+        val genres = rawGenre
+            .split(",", ";", "/", "|")
+            .mapNotNull { value ->
+                val key = value.trim()
+                    .lowercase()
+                    .replace(Regex("[^a-z0-9]"), "")
+
+                when (key) {
+                    "hiphop", "rap" -> "hiphop"
+                    "rnb", "rhythmandblues" -> "r&b"
+                    "edm", "electronicdance" -> "electronic"
+                    "classicalmusic" -> "classical"
+                    else -> value.trim().lowercase()
+                        .takeIf { it.isNotBlank() }
+                }
+            }
+            .distinct()
+
+        if (genres.isEmpty()) return@forEach
+
+        val weight = event.msPlayed.coerceAtLeast(0L) / genres.size
+
+        genres.forEach { genre ->
+            totals[genre] = (totals[genre] ?: 0L) + weight
+        }
     }
-        .groupBy({ it.first }, { it.second })
-        .maxByOrNull { entry -> entry.value.sum() }
+
+    return totals.maxByOrNull { it.value }
         ?.key
+        ?.replaceFirstChar { it.uppercase() }
+        ?.let {
+            when (it) {
+                "Hiphop" -> "Hip-hop"
+                "R&b" -> "R&B"
+                else -> it
+            }
+        }
 }
 private fun formatTime(ms: Long): String {
     val seconds = (ms.coerceAtLeast(0L) / 1000).toInt()

@@ -104,27 +104,27 @@ class LocalMusicScanner(
         var failed = 0
         tracksWithoutGenre.forEachIndexed { index, track ->
             onProgress("Analisi generi ${index + 1}/${tracksWithoutGenre.size}: ${track.title}")
+                try {
+                    val genre = classifier.classify(Uri.parse(track.uri))
 
-            try {
-                val genre = classifier.classify(Uri.parse(track.uri))
-
-                if (genre.isNotBlank()) {
-                    val updated = repository.updateGenreIfEmpty(track.id, genre)
-
-                    if (updated > 0) {
-                        classified++
-
-                        // Registriamo il tentativo solo dopo una classificazione riuscita.
-                        attempts.edit()
-                            .putLong(attemptKey(track.id), track.dateModified)
-                            .apply()
+                    if (genre.isNotBlank()) {
+                        val updated = repository.updateGenreIfEmpty(track.id, genre)
+                        if (updated > 0) classified++
                     }
+                } catch (error: Exception) {
+                    failed++
+                    Log.w(
+                        TAG,
+                        "Analisi genere fallita per ${track.title} (${track.id})",
+                        error
+                    )
+                } finally {
+                    // Evita di riprovare lo stesso file a ogni aggiornamento.
+                    // Una modifica del file lo renderà nuovamente analizzabile.
+                    attempts.edit()
+                        .putLong(attemptKey(track.id), track.dateModified)
+                        .apply()
                 }
-            } catch (error: Exception) {
-                failed++
-                Log.w(TAG, "Analisi genere fallita per ${track.title} (${track.id})", error)
-            }
-
             yield()
         }
         val leftAfterBatch = (remainingUnclassified - classified).coerceAtLeast(0)
