@@ -371,9 +371,11 @@ class MainActivity : ComponentActivity() {
         val topArtist = valid.groupBy { it.artist.trim() }
             .filterKeys { it.isNotBlank() }
             .maxByOrNull { it.value.size }?.key
-        val topTrack = valid.groupBy { it.title.trim() to it.artist.trim() }
-            .filterKeys { it.first.isNotBlank() }
-            .maxByOrNull { it.value.size }?.key
+        // Preferito = brano con più tempo totale ascoltato nel periodo.
+        val topTrack = events.asSequence()
+            .filter { it.title.isNotBlank() }
+            .groupBy { it.title.trim() to it.artist.trim() }
+            .maxByOrNull { (_, plays) -> plays.sumOf { it.msPlayed } }?.key
         val topAlbum = events.filter { it.album.isNotBlank() }
             .groupBy { it.album.trim() }
             .maxByOrNull { entry -> entry.value.sumOf { it.msPlayed } }?.key
@@ -421,7 +423,7 @@ class MainActivity : ComponentActivity() {
         // The listening time is the hero statistic; no secondary technical counters are shown.
         text("HAI ASCOLTATO", 760f, 32f, 0xFFEEDDED.toInt(), true)
         text(totalMinutes.toString(), 930f, 150f, 0xFFFFFFFF.toInt(), true)
-        text("MINUTI DI MUSICA", 1000f, 34f, 0xFFFFD8E8.toInt(), true)
+        text("MINUTI ASCOLTATI", 1000f, 34f, 0xFFFFD8E8.toInt(), true)
 
         if (topArtist != null) {
             text("IL TUO ARTISTA", 1230f, 30f, 0xFFFFD8E8.toInt(), true)
@@ -818,8 +820,11 @@ private fun WrappedScreen(
     val totalMinutes = (events.sumOf { it.msPlayed } + 30_000L) / 60_000L
     val topArtist = valid.groupBy { it.artist.trim() }.filterKeys { it.isNotBlank() }
         .maxByOrNull { it.value.size }
-    val topTrack = valid.groupBy { it.title.trim() to it.artist.trim() }
-        .filterKeys { it.first.isNotBlank() }.maxByOrNull { it.value.size }
+    // Stesso criterio dell'immagine condivisa: somma dei millisecondi per brano.
+    val topTrack = events.asSequence()
+        .filter { it.title.isNotBlank() }
+        .groupBy { it.title.trim() to it.artist.trim() }
+        .maxByOrNull { (_, plays) -> plays.sumOf { it.msPlayed } }
     // Top album and genre are ranked by actual listening time, including partial sessions.
     val topAlbum = events.filter { it.album.isNotBlank() }
         .groupBy { it.album.trim() }
@@ -844,10 +849,10 @@ private fun WrappedScreen(
         }
         item {
             Card(shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
-                Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFF5420A8), Color(0xFFB51D72), Color(0xFFFF6A4D)))).padding(22.dp)) {
+                Box(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF5420A8), Color(0xFFB51D72), Color(0xFFFF6A4D)))).padding(22.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("MYMUSIC · YOUR SOUNDTRACK", style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = .8f))
-                        Text("Questo sei tu. A tutto volume.", style = MaterialTheme.typography.headlineLarge, color = Color.White)
+                        Text("Questo sei tu, A tutto volume!", style = MaterialTheme.typography.headlineLarge, color = Color.White)
                         Text(periodLabel, style = MaterialTheme.typography.labelLarge, color = Color.White)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(1, 3, 6, 12).forEach { value ->
