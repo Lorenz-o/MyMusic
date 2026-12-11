@@ -5,7 +5,6 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
-import com.mymusic.ai.GenreClassifier
 import com.mymusic.data.MusicRepository
 import com.mymusic.data.Track
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +27,7 @@ class LocalMusicScanner(
 
         val existingById = repository.getAllTracksOnce().associateBy { it.id }
         val discovered = linkedMapOf<Long, Track>()
+        val pendingBatch = mutableListOf<Track>()
         var inaccessible = 0
 
         treeUris.forEachIndexed { folderIndex, rawUri ->
@@ -67,16 +67,38 @@ class LocalMusicScanner(
                     val metadata = readMetadata(uri, child.name.orEmpty())
                     val track = Track(
                         id = id,
-                        title = metadata.title.ifBlank { child.name?.substringBeforeLast('.') ?: "Brano sconosciuto" },
-                        artist = metadata.artist.ifBlank { "Artista sconosciuto" },
-                        album = metadata.album,
-                        genre = metadata.genre.takeIf { it.isNotBlank() } ?: old?.genre,
-                        durationMs = metadata.durationMs,
+                        title = metadata.title.takeIf { it.isNotBlank() }
+                            ?: old?.title
+                            ?: child.name?.substringBeforeLast('.')
+                            ?: "Brano sconosciuto",
+
+                        artist = metadata.artist.takeIf { it.isNotBlank() }
+                            ?: old?.artist
+                            ?: "Artista sconosciuto",
+
+                        album = metadata.album.takeIf { it.isNotBlank() }
+                            ?: old?.album
+                            ?: "",
+
+                        genre = metadata.genre.takeIf { it.isNotBlank() }
+                            ?: old?.genre,
+
+                        durationMs = metadata.durationMs.takeIf { it > 0L }
+                            ?: old?.durationMs
+                            ?: 0L,
                         uri = uri.toString(),
                         folderPath = relativePath,
                         dateModified = (child.lastModified() / 1000L).coerceAtLeast(0L),
                     )
-                    discovered[id] = track
+                    if (!discovered.containsKey(id)) {
+                        discovered[id] = track
+                        pendingBatch.add(track)
+                    }
+
+                    if (pendingBatch.size >= 20) {
+                        repository.saveTracks(pendingBatch.toList())
+                        pendingBatch.clear()
+                    }
                 }
                 yield()
             }
@@ -92,47 +114,14 @@ class LocalMusicScanner(
             return@withContext
         }
 
-        val tracks = discovered.values.toList()
-        repository.saveTracks(tracks)
+        if (pendingBatch.isNotEmpty()) {
+            repository.saveTracks(pendingBatch.toList())
+            pendingBatch.clear()
+        }
+
         repository.refreshPlayEventGenresFromTracks()
-        onProgress("Scansione completata: ${tracks.size} brani trovati.")
 
-        // Il riconoscimento AI resta un passaggio successivo e non blocca la libreria.
-        val attempts = context.getSharedPreferences(GENRE_PREFS, Context.MODE_PRIVATE)
-        val tracksWithoutGenre = tracks.filter { track ->
-            track.genre.isNullOrBlank() &&
-                attempts.getLong(attemptKey(track.id), Long.MIN_VALUE) != track.dateModified
-        }
-        if (tracksWithoutGenre.isEmpty()) return@withContext
-
-        val classifier = try {
-            GenreClassifier(context.applicationContext).also {
-                check(it.smokeTest()) { "Test iniziale del modello ExecuTorch non superato" }
-            }
-        } catch (error: Exception) {
-            Log.e(TAG, "Riconoscimento AI non disponibile", error)
-            onProgress("Libreria caricata (${tracks.size} brani); riconoscimento generi AI non disponibile.")
-            return@withContext
-        }
-
-        var classified = 0
-        var failed = 0
-        tracksWithoutGenre.forEachIndexed { index, track ->
-            onProgress("Musica caricata. Analisi generi ${index + 1}/${tracksWithoutGenre.size}: ${track.title}")
-            try {
-                val genre = classifier.classify(Uri.parse(track.uri)).trim()
-                if (genre.isNotBlank()) {
-                    if (repository.updateGenreIfEmpty(track.id, genre) > 0) classified++
-                    attempts.edit().putLong(attemptKey(track.id), track.dateModified).apply()
-                } else failed++
-            } catch (error: Exception) {
-                failed++
-                Log.w(TAG, "Analisi genere fallita per ${track.title}", error)
-            }
-            yield()
-        }
-        repository.refreshPlayEventGenresFromTracks()
-        onProgress("Scansione completata: ${tracks.size} brani. Generi AI assegnati: $classified${if (failed > 0) " ($failed da riprovare)" else ""}.")
+        onProgress("Scansione completata: ${discovered.size} brani trovati.")
     }
 
     private fun isAudioFile(file: DocumentFile): Boolean {
@@ -155,8 +144,7 @@ class LocalMusicScanner(
         return try {
             retriever.setDataSource(context, uri)
             AudioMetadata(
-                title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE).orEmpty()
-                    .ifBlank { fallbackName.substringBeforeLast('.') },
+                title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE).orEmpty(),
                 artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST).orEmpty(),
                 album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty(),
                 genre = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE).orEmpty(),
@@ -184,13 +172,11 @@ class LocalMusicScanner(
         return if (value == 0L) Long.MIN_VALUE + 1 else -value
     }
 
-    private fun attemptKey(trackId: Long) = "attempted_track_$trackId"
 
     companion object {
         private const val TAG = "LocalMusicScanner"
         private const val FOLDER_PREFS = "mymusic_music_folders"
         private const val FOLDER_URIS_KEY = "selected_tree_uris"
-        private const val GENRE_PREFS = "genre_ai_scan_attempts_saf_v1"
         private val AUDIO_EXTENSIONS = setOf(
             "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus",
             "wma", "aiff", "alac", "3gp", "amr", "mid", "midi"

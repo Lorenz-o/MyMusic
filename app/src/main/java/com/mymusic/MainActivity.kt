@@ -85,9 +85,7 @@ import com.mymusic.data.PlayEvent
 import com.mymusic.data.Track
 import com.mymusic.media.LocalMusicScanner
 import com.mymusic.player.MusicPlayerService
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.flowOf
@@ -101,6 +99,13 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.AnimatedVisibility
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import com.mymusic.media.GenreAnalysisWorker
+import com.mymusic.media.ArtworkStore
+import com.mymusic.media.ArtworkExtractionWorker
+
 class MainActivity : ComponentActivity() {
     private lateinit var scanner: LocalMusicScanner
     private lateinit var repository: MusicRepository
@@ -458,7 +463,12 @@ class MainActivity : ComponentActivity() {
             return
         }
         val items = tracks.map { t ->
-            val albumArtwork = t.albumId
+            val albumArtwork = ArtworkStore.artworkUri(
+                applicationContext,
+                t.album,
+                t.artist,
+                t.id
+            ) ?: t.albumId
                 ?.takeIf { it > 0L }
                 ?.let {
                     Uri.parse("content://media/external/audio/albumart/$it")
@@ -486,7 +496,12 @@ class MainActivity : ComponentActivity() {
         if (tracks.isEmpty()) return
 
         val items = tracks.map { track ->
-            val artwork = track.albumId
+            val artwork = ArtworkStore.artworkUri(
+                applicationContext,
+                track.album,
+                track.artist,
+                track.id
+            ) ?: track.albumId
                 ?.takeIf { it > 0L }
                 ?.let {
                     Uri.parse("content://media/external/audio/albumart/$it")
@@ -555,15 +570,43 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+
     private fun scanMusic() {
         lifecycleScope.launch {
             statusText = "Scansione in corso…"
+
             try {
                 scanner.scan { message ->
-                    withContext(Dispatchers.Main) { statusText = message }
+                    withContext(Dispatchers.Main) {
+                        statusText = message
+                    }
                 }
+
+                val analysisRequest =
+                    OneTimeWorkRequestBuilder<GenreAnalysisWorker>()
+                        .build()
+                val artworkRequest =
+                    OneTimeWorkRequestBuilder<ArtworkExtractionWorker>()
+                        .build()
+
+                WorkManager.getInstance(applicationContext)
+                    .enqueueUniqueWork(
+                        "artwork_extraction",
+                        ExistingWorkPolicy.APPEND_OR_REPLACE,
+                        artworkRequest
+                    )
+
+                WorkManager.getInstance(applicationContext)
+                    .enqueueUniqueWork(
+                        "genre_analysis",
+                        ExistingWorkPolicy.APPEND_OR_REPLACE,
+                        analysisRequest
+                    )
+
             } catch (e: Exception) {
-                statusText = "Errore durante la scansione: ${e.localizedMessage ?: "errore sconosciuto"}"
+                statusText = "Errore durante la scansione: ${
+                    e.localizedMessage ?: "errore sconosciuto"
+                }"
             }
         }
     }
@@ -909,6 +952,19 @@ private fun AlbumArtwork(uri: Uri?, modifier: Modifier = Modifier) {
 
 @Composable
 private fun TrackRow(track: Track, onClick: () -> Unit) {
+    val context = LocalContext.current
+
+    val artworkUri = ArtworkStore.artworkUri(
+        context,
+        track.album,
+        track.artist,
+        track.id
+    ) ?: track.albumId
+        ?.takeIf { it > 0L }
+        ?.let {
+            Uri.parse("content://media/external/audio/albumart/$it")
+        }
+
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Surface(
@@ -917,9 +973,7 @@ private fun TrackRow(track: Track, onClick: () -> Unit) {
             color = MaterialTheme.colorScheme.surface
         ) {
             AlbumArtwork(
-                track.albumId?.takeIf { it > 0L }?.let {
-                    Uri.parse("content://media/external/audio/albumart/$it")
-                },
+                artworkUri,
                 Modifier.fillMaxSize()
             )
         }
