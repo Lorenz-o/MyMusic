@@ -424,6 +424,22 @@ class MusicPlayerService : MediaSessionService() {
   controllerInfo: MediaSession.ControllerInfo
  ): MediaSession? = mediaSession
 
+ override fun onTaskRemoved(rootIntent: Intent?) {
+  player?.let { activePlayer ->
+   recordPlaybackProgress(activePlayer)
+   activePlayer.pause()
+   recordPlaybackProgress(activePlayer)
+
+   savePlaybackState(activePlayer)
+   saveQueueState(activePlayer)
+  }
+
+  finishPlayEvent()
+  stopSelf()
+
+  super.onTaskRemoved(rootIntent)
+ }
+
  override fun onDestroy() {
   handler.removeCallbacks(progressRunnable)
 

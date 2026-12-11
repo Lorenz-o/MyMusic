@@ -423,6 +423,8 @@ class MainActivity : ComponentActivity() {
 
                 if (!hasCompletedScan) {
                     scanMusic()
+                } else {
+                    enqueueGenreAnalysis()
                 }
             }
         }
@@ -735,6 +737,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun enqueueGenreAnalysis() {
+        val analysisRequest =
+            OneTimeWorkRequestBuilder<GenreAnalysisWorker>()
+                .build()
+
+        WorkManager.getInstance(applicationContext)
+            .enqueueUniqueWork(
+                "genre_analysis",
+                ExistingWorkPolicy.KEEP,
+                analysisRequest
+            )
+    }
 
     private fun scanMusic() {
         lifecycleScope.launch {
