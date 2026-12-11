@@ -481,7 +481,7 @@ class MainActivity : ComponentActivity() {
         artworkUri: Uri?
     ) {
         val width = 1080
-        val height = 1350
+        val height = 1920
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = AndroidCanvas(bitmap)
 
@@ -540,7 +540,7 @@ class MainActivity : ComponentActivity() {
                 val top = (cover.height - side) / 2
 
                 val source = Rect(left, top, left + side, top + side)
-                val destination = RectF(150f, 270f, 930f, 1050f)
+                val destination = RectF(120f, 420f, 960f, 1260f)
 
                 canvas.drawBitmap(
                     cover,
@@ -551,11 +551,11 @@ class MainActivity : ComponentActivity() {
                 cover.recycle()
             }
 
-            drawText(fit(title, 34), 1150f, 54f, 0xFFFFFFFF.toInt(), true)
-            drawText(fit(artist, 42), 1220f, 38f, 0xFFFFD8E8.toInt())
+            drawText(fit(title, 34), 1400f, 54f, 0xFFFFFFFF.toInt(), true)
+            drawText(fit(artist, 42), 1480f, 38f, 0xFFFFD8E8.toInt())
 
             if (album.isNotBlank()) {
-                drawText(fit(album, 42), 1270f, 28f, 0xFFEEDDED.toInt())
+                drawText(fit(album, 42), 1540f, 28f, 0xFFEEDDED.toInt())
             }
 
             val directory = File(cacheDir, "wrapped").apply { mkdirs() }
@@ -610,15 +610,11 @@ class MainActivity : ComponentActivity() {
                 t.id
             )
 
-            val artworkUri = if (artworkData == null) {
-                t.albumId
-                    ?.takeIf { it > 0L }
-                    ?.let {
-                        Uri.parse("content://media/external/audio/albumart/$it")
-                    }
-            } else {
-                null
-            }
+            val artworkUri = t.albumId
+                ?.takeIf { it > 0L }
+                ?.let {
+                    Uri.parse("content://media/external/audio/albumart/$it")
+                }
 
             val metadataBuilder = MediaMetadata.Builder()
                 .setTitle(t.title)
@@ -630,10 +626,11 @@ class MainActivity : ComponentActivity() {
                     artworkData,
                     MediaMetadata.PICTURE_TYPE_FRONT_COVER
                 )
-            } else {
-                metadataBuilder.setArtworkUri(artworkUri)
             }
 
+            if (artworkUri != null) {
+                metadataBuilder.setArtworkUri(artworkUri)
+            }
             MediaItem.Builder()
                 .setMediaId(t.id.toString())
                 .setUri(t.uri)
@@ -643,6 +640,7 @@ class MainActivity : ComponentActivity() {
         c.setMediaItems(items, tracks.indexOfFirst { it.id == selected.id }.coerceAtLeast(0), 0L)
         c.prepare(); c.play(); updatePlayerState()
     }
+
     private fun playFolderShuffled(tracks: List<Track>) {
         val controller = mediaController ?: return
 
@@ -657,15 +655,11 @@ class MainActivity : ComponentActivity() {
                 track.id
             )
 
-            val artworkUri = if (artworkData == null) {
-                track.albumId
-                    ?.takeIf { it > 0L }
-                    ?.let {
-                        Uri.parse("content://media/external/audio/albumart/$it")
-                    }
-            } else {
-                null
-            }
+            val artworkUri = track.albumId
+                ?.takeIf { it > 0L }
+                ?.let {
+                    Uri.parse("content://media/external/audio/albumart/$it")
+                }
 
             val metadataBuilder = MediaMetadata.Builder()
                 .setTitle(track.title)
@@ -677,7 +671,9 @@ class MainActivity : ComponentActivity() {
                     artworkData,
                     MediaMetadata.PICTURE_TYPE_FRONT_COVER
                 )
-            } else {
+            }
+
+            if (artworkUri != null) {
                 metadataBuilder.setArtworkUri(artworkUri)
             }
 

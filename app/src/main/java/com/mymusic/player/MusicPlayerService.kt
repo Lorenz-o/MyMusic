@@ -29,6 +29,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import kotlinx.coroutines.withContext
 import com.mymusic.media.ArtworkStore
+import android.util.Log
 class MusicPlayerService : MediaSessionService() {
 
  private var mediaSession: MediaSession? = null
@@ -100,6 +101,16 @@ class MusicPlayerService : MediaSessionService() {
    ) {
     recordPlaybackProgress(exoPlayer)
     savePlaybackState(exoPlayer)
+
+    val metadata = mediaItem?.mediaMetadata
+
+    Log.d(
+     "MyMusicArtwork",
+     "Brano: ${metadata?.title}, " +
+             "artworkData: ${metadata?.artworkData?.size ?: 0} byte, " +
+             "artworkUri: ${metadata?.artworkUri}"
+    )
+
    }
 
    override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -132,6 +143,14 @@ class MusicPlayerService : MediaSessionService() {
   mediaSession = MediaSession.Builder(this, exoPlayer)
    .setSessionActivity(sessionActivity)
    .build()
+
+  Log.d(
+   "MyMusicArtwork",
+   "MediaSession creata. Artwork corrente: ${
+    exoPlayer.currentMediaItem?.mediaMetadata?.artworkData?.size ?: 0
+   } byte"
+  )
+
 
   handler.postDelayed(progressRunnable, PROGRESS_INTERVAL_MS)
  }
@@ -226,15 +245,11 @@ class MusicPlayerService : MediaSessionService() {
        track.id
       )
 
-      val artworkUri = if (artworkData == null) {
-       track.albumId
-        ?.takeIf { it > 0L }
-        ?.let {
-         Uri.parse("content://media/external/audio/albumart/$it")
-        }
-      } else {
-       null
-      }
+      val artworkUri = track.albumId
+       ?.takeIf { it > 0L }
+       ?.let {
+        Uri.parse("content://media/external/audio/albumart/$it")
+       }
 
       val metadataBuilder = MediaMetadata.Builder()
        .setTitle(track.title)
@@ -246,7 +261,9 @@ class MusicPlayerService : MediaSessionService() {
         artworkData,
         MediaMetadata.PICTURE_TYPE_FRONT_COVER
        )
-      } else {
+      }
+
+      if (artworkUri != null) {
        metadataBuilder.setArtworkUri(artworkUri)
       }
 
