@@ -245,23 +245,17 @@ class MusicPlayerService : MediaSessionService() {
        track.id
       )
 
-      val artworkUri = track.albumId
-       ?.takeIf { it > 0L }
-       ?.let {
-        Uri.parse("content://media/external/audio/albumart/$it")
-       }
+      val artworkUri = ArtworkStore.artworkUri(
+       applicationContext,
+       track.album,
+       track.artist,
+       track.id
+      )
 
       val metadataBuilder = MediaMetadata.Builder()
        .setTitle(track.title)
        .setArtist(track.artist)
        .setAlbumTitle(track.album)
-
-      if (artworkData != null) {
-       metadataBuilder.setArtworkData(
-        artworkData,
-        MediaMetadata.PICTURE_TYPE_FRONT_COVER
-       )
-      }
 
       if (artworkUri != null) {
        metadataBuilder.setArtworkUri(artworkUri)

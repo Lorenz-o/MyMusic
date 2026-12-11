@@ -610,16 +610,21 @@ class MainActivity : ComponentActivity() {
                 t.id
             )
 
-            val artworkUri = t.albumId
-                ?.takeIf { it > 0L }
-                ?.let {
-                    Uri.parse("content://media/external/audio/albumart/$it")
-                }
+            val artworkUri = ArtworkStore.artworkUri(
+                applicationContext,
+                t.album,
+                t.artist,
+                t.id
+            )
 
             val metadataBuilder = MediaMetadata.Builder()
                 .setTitle(t.title)
                 .setArtist(t.artist)
                 .setAlbumTitle(t.album)
+
+            if (artworkUri != null) {
+                metadataBuilder.setArtworkUri(artworkUri)
+            }
 
             if (artworkData != null) {
                 metadataBuilder.setArtworkData(
@@ -628,9 +633,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            if (artworkUri != null) {
-                metadataBuilder.setArtworkUri(artworkUri)
-            }
             MediaItem.Builder()
                 .setMediaId(t.id.toString())
                 .setUri(t.uri)
@@ -646,40 +648,34 @@ class MainActivity : ComponentActivity() {
 
         if (tracks.isEmpty()) return
 
-        val items = tracks.map { track ->
+        val items = tracks.map { t ->
 
             val artworkData = ArtworkStore.artworkBytes(
                 applicationContext,
-                track.album,
-                track.artist,
-                track.id
+                t.album,
+                t.artist,
+                t.id
             )
 
-            val artworkUri = track.albumId
-                ?.takeIf { it > 0L }
-                ?.let {
-                    Uri.parse("content://media/external/audio/albumart/$it")
-                }
+            val artworkUri = ArtworkStore.artworkUri(
+                applicationContext,
+                t.album,
+                t.artist,
+                t.id
+            )
 
             val metadataBuilder = MediaMetadata.Builder()
-                .setTitle(track.title)
-                .setArtist(track.artist)
-                .setAlbumTitle(track.album)
-
-            if (artworkData != null) {
-                metadataBuilder.setArtworkData(
-                    artworkData,
-                    MediaMetadata.PICTURE_TYPE_FRONT_COVER
-                )
-            }
+                .setTitle(t.title)
+                .setArtist(t.artist)
+                .setAlbumTitle(t.album)
 
             if (artworkUri != null) {
                 metadataBuilder.setArtworkUri(artworkUri)
             }
 
             MediaItem.Builder()
-                .setMediaId(track.id.toString())
-                .setUri(track.uri)
+                .setMediaId(t.id.toString())
+                .setUri(t.uri)
                 .setMediaMetadata(metadataBuilder.build())
                 .build()
         }
