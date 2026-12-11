@@ -382,9 +382,6 @@ class MainActivity : ComponentActivity() {
                     value
                 }
 
-            drawText("MYMUSIC", 130f, 48f, 0xFFFFD8E8.toInt(), true)
-            drawText("LA MIA MUSICA", 205f, 30f, 0xFFFFFFFF.toInt(), true)
-
             val cover = artworkUri?.let { uri ->
                 runCatching {
                     contentResolver.openInputStream(uri)?.use {
@@ -408,8 +405,6 @@ class MainActivity : ComponentActivity() {
                     Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
                 )
                 cover.recycle()
-            } else {
-                drawText("♫", 760f, 300f, 0xFFFFFFFF.toInt(), true)
             }
 
             drawText(fit(title, 34), 1150f, 54f, 0xFFFFFFFF.toInt(), true)
@@ -469,10 +464,6 @@ class MainActivity : ComponentActivity() {
                     Uri.parse("content://media/external/audio/albumart/$it")
                 }
 
-            val artwork = albumArtwork ?: Uri.parse(
-                "android.resource://$packageName/${R.drawable.mymusic_media_artwork}"
-            )
-
             MediaItem.Builder()
                 .setMediaId(t.id.toString())
                 .setUri(t.uri)
@@ -481,7 +472,7 @@ class MainActivity : ComponentActivity() {
                         .setTitle(t.title)
                         .setArtist(t.artist)
                         .setAlbumTitle(t.album)
-                        .setArtworkUri(artwork)
+                        .setArtworkUri(albumArtwork)
                         .build()
                 )
                 .build()
@@ -907,12 +898,12 @@ private fun AlbumArtwork(uri: Uri?, modifier: Modifier = Modifier) {
         }
     }
     if (bitmap != null) {
-        Image(bitmap!!.asImageBitmap(), contentDescription = "Copertina album", modifier = modifier,
-            contentScale = ContentScale.Crop)
-    } else {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            Text("♫", style = MaterialTheme.typography.displayLarge)
-        }
+        Image(
+            bitmap!!.asImageBitmap(),
+            contentDescription = "Copertina album",
+            modifier = modifier,
+            contentScale = ContentScale.Crop
+        )
     }
 }
 
@@ -935,8 +926,13 @@ private fun TrackRow(track: Track, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-            Text("${track.artist} · ${track.album}", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (track.album.isNotBlank()) "${track.artist} · ${track.album}" else track.artist,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

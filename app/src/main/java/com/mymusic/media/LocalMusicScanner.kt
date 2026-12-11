@@ -70,7 +70,7 @@ class LocalMusicScanner(
                         title = metadata.title.ifBlank { child.name?.substringBeforeLast('.') ?: "Brano sconosciuto" },
                         artist = metadata.artist.ifBlank { "Artista sconosciuto" },
                         album = metadata.album,
-                        genre = old?.genre,
+                        genre = metadata.genre.takeIf { it.isNotBlank() } ?: old?.genre,
                         durationMs = metadata.durationMs,
                         uri = uri.toString(),
                         folderPath = relativePath,
@@ -146,6 +146,7 @@ class LocalMusicScanner(
         val title: String,
         val artist: String,
         val album: String,
+        val genre: String,
         val durationMs: Long
     )
 
@@ -158,12 +159,19 @@ class LocalMusicScanner(
                     .ifBlank { fallbackName.substringBeforeLast('.') },
                 artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST).orEmpty(),
                 album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty(),
+                genre = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE).orEmpty(),
                 durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                     ?.toLongOrNull() ?: 0L
             )
         } catch (error: Exception) {
             Log.w(TAG, "Metadati non leggibili per $uri", error)
-            AudioMetadata(fallbackName.substringBeforeLast('.'), "", "", 0L)
+            AudioMetadata(
+                title = fallbackName.substringBeforeLast('.'),
+                artist = "",
+                album = "",
+                genre = "",
+                durationMs = 0L
+            )
         } finally {
             runCatching { retriever.release() }
         }
