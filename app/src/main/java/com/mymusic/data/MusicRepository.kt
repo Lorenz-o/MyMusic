@@ -17,6 +17,10 @@ class MusicRepository(private val dao: MusicDao) {
     suspend fun savePlayEvent(event: PlayEvent) = dao.insertPlayEvent(event)
     fun getEventsBetween(start: Long, end: Long) = dao.getEventsBetween(start, end)
 
+    suspend fun getAllPlayEventsOnce() = dao.getAllPlayEventsOnce()
+
+    suspend fun insertPlayEvents(events: List<PlayEvent>) =
+        dao.insertPlayEvents(events)
     suspend fun insertPlayEvent(event: PlayEvent) =
         dao.insertPlayEvent(event)
 
@@ -31,4 +35,11 @@ class MusicRepository(private val dao: MusicDao) {
         counted,
         completed
     )
+
+    suspend fun playEventExists(
+        title: String,
+        artist: String,
+        album: String,
+        startedAt: Long
+    ) = dao.playEventExists(title, artist, album, startedAt)
 }

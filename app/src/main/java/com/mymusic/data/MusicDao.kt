@@ -69,6 +69,12 @@ interface MusicDao {
     """)
     fun getEventsBetween(start: Long, end: Long): Flow<List<PlayEvent>>
 
+    @Query("SELECT * FROM play_events ORDER BY startedAt ASC")
+    suspend fun getAllPlayEventsOnce(): List<PlayEvent>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPlayEvents(events: List<PlayEvent>)
+
     @Query("""
     UPDATE play_events
     SET genre = (
@@ -82,4 +88,20 @@ interface MusicDao {
     )
 """)
     suspend fun refreshPlayEventGenresFromTracks()
+
+    @Query("""
+    SELECT EXISTS(
+        SELECT 1 FROM play_events
+        WHERE title = :title
+          AND artist = :artist
+          AND album = :album
+          AND startedAt = :startedAt
+    )
+""")
+    suspend fun playEventExists(
+        title: String,
+        artist: String,
+        album: String,
+        startedAt: Long
+    ): Boolean
 }

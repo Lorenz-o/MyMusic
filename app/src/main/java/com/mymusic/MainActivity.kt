@@ -463,28 +463,42 @@ class MainActivity : ComponentActivity() {
             return
         }
         val items = tracks.map { t ->
-            val albumArtwork = ArtworkStore.artworkUri(
+
+            val artworkData = ArtworkStore.artworkBytes(
                 applicationContext,
                 t.album,
                 t.artist,
                 t.id
-            ) ?: t.albumId
-                ?.takeIf { it > 0L }
-                ?.let {
-                    Uri.parse("content://media/external/audio/albumart/$it")
-                }
+            )
+
+            val artworkUri = if (artworkData == null) {
+                t.albumId
+                    ?.takeIf { it > 0L }
+                    ?.let {
+                        Uri.parse("content://media/external/audio/albumart/$it")
+                    }
+            } else {
+                null
+            }
+
+            val metadataBuilder = MediaMetadata.Builder()
+                .setTitle(t.title)
+                .setArtist(t.artist)
+                .setAlbumTitle(t.album)
+
+            if (artworkData != null) {
+                metadataBuilder.setArtworkData(
+                    artworkData,
+                    MediaMetadata.PICTURE_TYPE_FRONT_COVER
+                )
+            } else {
+                metadataBuilder.setArtworkUri(artworkUri)
+            }
 
             MediaItem.Builder()
                 .setMediaId(t.id.toString())
                 .setUri(t.uri)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(t.title)
-                        .setArtist(t.artist)
-                        .setAlbumTitle(t.album)
-                        .setArtworkUri(albumArtwork)
-                        .build()
-                )
+                .setMediaMetadata(metadataBuilder.build())
                 .build()
         }
         c.setMediaItems(items, tracks.indexOfFirst { it.id == selected.id }.coerceAtLeast(0), 0L)
@@ -496,28 +510,42 @@ class MainActivity : ComponentActivity() {
         if (tracks.isEmpty()) return
 
         val items = tracks.map { track ->
-            val artwork = ArtworkStore.artworkUri(
+
+            val artworkData = ArtworkStore.artworkBytes(
                 applicationContext,
                 track.album,
                 track.artist,
                 track.id
-            ) ?: track.albumId
-                ?.takeIf { it > 0L }
-                ?.let {
-                    Uri.parse("content://media/external/audio/albumart/$it")
-                }
+            )
+
+            val artworkUri = if (artworkData == null) {
+                track.albumId
+                    ?.takeIf { it > 0L }
+                    ?.let {
+                        Uri.parse("content://media/external/audio/albumart/$it")
+                    }
+            } else {
+                null
+            }
+
+            val metadataBuilder = MediaMetadata.Builder()
+                .setTitle(track.title)
+                .setArtist(track.artist)
+                .setAlbumTitle(track.album)
+
+            if (artworkData != null) {
+                metadataBuilder.setArtworkData(
+                    artworkData,
+                    MediaMetadata.PICTURE_TYPE_FRONT_COVER
+                )
+            } else {
+                metadataBuilder.setArtworkUri(artworkUri)
+            }
 
             MediaItem.Builder()
                 .setMediaId(track.id.toString())
                 .setUri(track.uri)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(track.title)
-                        .setArtist(track.artist)
-                        .setAlbumTitle(track.album)
-                        .setArtworkUri(artwork)
-                        .build()
-                )
+                .setMediaMetadata(metadataBuilder.build())
                 .build()
         }
 

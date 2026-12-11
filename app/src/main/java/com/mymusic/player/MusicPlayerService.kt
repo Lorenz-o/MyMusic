@@ -28,7 +28,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import kotlinx.coroutines.withContext
-
+import com.mymusic.media.ArtworkStore
 class MusicPlayerService : MediaSessionService() {
 
  private var mediaSession: MediaSession? = null
@@ -219,24 +219,42 @@ class MusicPlayerService : MediaSessionService() {
       val id = idsJson.optString(index).toLongOrNull() ?: continue
       val track = tracksById[id] ?: continue
 
-      val artwork = track.albumId
-       ?.takeIf { it > 0L }
-       ?.let {
-        Uri.parse("content://media/external/audio/albumart/$it")
-       }
+      val artworkData = ArtworkStore.artworkBytes(
+       applicationContext,
+       track.album,
+       track.artist,
+       track.id
+      )
+
+      val artworkUri = if (artworkData == null) {
+       track.albumId
+        ?.takeIf { it > 0L }
+        ?.let {
+         Uri.parse("content://media/external/audio/albumart/$it")
+        }
+      } else {
+       null
+      }
+
+      val metadataBuilder = MediaMetadata.Builder()
+       .setTitle(track.title)
+       .setArtist(track.artist)
+       .setAlbumTitle(track.album)
+
+      if (artworkData != null) {
+       metadataBuilder.setArtworkData(
+        artworkData,
+        MediaMetadata.PICTURE_TYPE_FRONT_COVER
+       )
+      } else {
+       metadataBuilder.setArtworkUri(artworkUri)
+      }
 
       add(
        MediaItem.Builder()
         .setMediaId(track.id.toString())
         .setUri(track.uri)
-        .setMediaMetadata(
-         MediaMetadata.Builder()
-          .setTitle(track.title)
-          .setArtist(track.artist)
-          .setAlbumTitle(track.album)
-          .setArtworkUri(artwork)
-          .build()
-        )
+        .setMediaMetadata(metadataBuilder.build())
         .build()
       )
      }

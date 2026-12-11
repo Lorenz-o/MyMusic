@@ -55,7 +55,20 @@ object ArtworkStore {
             null
         }
     }
+    fun artworkBytes(
+        context: Context,
+        album: String,
+        artist: String,
+        trackId: Long
+    ): ByteArray? {
+        val file = artworkFile(context, album, artist, trackId)
 
+        return if (file.isFile && file.length() > 0L) {
+            runCatching { file.readBytes() }.getOrNull()
+        } else {
+            null
+        }
+    }
     fun saveArtwork(
         context: Context,
         album: String,
