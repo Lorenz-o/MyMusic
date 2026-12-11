@@ -107,7 +107,9 @@ import com.mymusic.media.ArtworkStore
 import com.mymusic.media.ArtworkExtractionWorker
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.MoreHoriz
-
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.mymusic.data.PlayHistoryBackup
 class MainActivity : ComponentActivity() {
     private lateinit var scanner: LocalMusicScanner
     private lateinit var repository: MusicRepository
@@ -218,6 +220,7 @@ class MainActivity : ComponentActivity() {
 
                                 "more" -> {
                                     MoreScreen(
+                                        repository = repository,
                                         onManageFolders = { openMusicFolderPicker() }
                                     )
                                 }
@@ -227,8 +230,7 @@ class MainActivity : ComponentActivity() {
                                         tracks, folders, selectedFolderPath, folderTracks,
                                         statusText == "Scansione in corso…",
                                         currentTitle, currentArtist, currentAlbum,
-                                        mediaController?.currentMediaItem?.mediaMetadata?.artworkUri,
-                                        isPlaying, mediaController != null,
+                                        getCurrentArtworkUri(),                                        isPlaying, mediaController != null,
                                         shuffleEnabled,
                                         onCreateWrap = {
                                             lifecycleScope.launch {
@@ -366,7 +368,7 @@ class MainActivity : ComponentActivity() {
                         ) {
                             PlayerScreen(
                                 currentTitle, currentArtist, currentAlbum,
-                                mediaController?.currentMediaItem?.mediaMetadata?.artworkUri,
+                                getCurrentArtworkUri(),
                                 isPlaying, currentPosition, duration,
                                 shuffleEnabled, repeatMode,
                                 onBack = { showPlayerScreen = false },
@@ -443,6 +445,19 @@ class MainActivity : ComponentActivity() {
         duration = c.duration.takeIf { it >= 0L } ?: 0L
         shuffleEnabled = c.shuffleModeEnabled
         repeatMode = c.repeatMode
+    }
+
+    private fun getCurrentArtworkUri(): Uri? {
+        val item = mediaController?.currentMediaItem ?: return null
+        val metadata = item.mediaMetadata
+        val trackId = item.mediaId.toLongOrNull() ?: return metadata.artworkUri
+
+        return ArtworkStore.artworkUri(
+            applicationContext,
+            metadata.albumTitle?.toString().orEmpty(),
+            metadata.artist?.toString().orEmpty(),
+            trackId
+        ) ?: metadata.artworkUri
     }
     private fun shareTrackImage(
         title: String,
@@ -786,14 +801,6 @@ private fun LibraryScreen(
         ) {
             Text("Musica", style = MaterialTheme.typography.headlineLarge, fontSize = if (screenWidth >= 700) 38.sp else 30.sp,
                 modifier = Modifier.weight(1f))
-            IconButton(onClick = onAddFolder) {
-                Icon(Icons.Default.Folder, contentDescription = "Aggiungi cartella musicale")
-            }
-            FilledTonalButton(onClick = onCreateWrap, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(5.dp))
-                Text("Crea Wrap", fontSize = 12.sp, maxLines = 1)
-            }
             if (searchOpen) {
                 OutlinedTextField(
                     value = searchText, onValueChange = { searchText = it },
@@ -1310,10 +1317,95 @@ private fun formatTime(ms: Long): String {
     return "%d:%02d".format(seconds / 60, seconds % 60)
 }
 
+
 @Composable
 private fun MoreScreen(
+    repository: MusicRepository,
     onManageFolders: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var backupStatus by remember { mutableStateOf("") }
+    var isBusy by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isBusy = true
+                backupStatus = "Preparazione del backup…"
+
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        val events = repository.getAllPlayEventsOnce()
+                        val json = PlayHistoryBackup.export(events)
+
+                        val output = context.contentResolver.openOutputStream(uri)
+                            ?: error("Impossibile creare il file.")
+
+                        output.bufferedWriter(Charsets.UTF_8).use {
+                            it.write(json)
+                        }
+
+                        events.size
+                    }
+
+                    backupStatus = "Backup completato: $result ascolti salvati."
+                } catch (error: Exception) {
+                    backupStatus = "Errore nel backup: ${error.localizedMessage ?: "errore sconosciuto"}"
+                } finally {
+                    isBusy = false
+                }
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isBusy = true
+                backupStatus = "Ripristino della cronologia…"
+
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        val json = context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader(Charsets.UTF_8)
+                            ?.use { it.readText() }
+                            ?: error("Impossibile leggere il file.")
+
+                        val importedEvents = PlayHistoryBackup.import(json)
+                        var inserted = 0
+
+                        importedEvents.forEach { event ->
+                            val alreadyExists = repository.playEventExists(
+                                title = event.title,
+                                artist = event.artist,
+                                album = event.album,
+                                startedAt = event.startedAt
+                            )
+
+                            if (!alreadyExists) {
+                                repository.insertPlayEvents(listOf(event))
+                                inserted++
+                            }
+                        }
+
+                        inserted
+                    }
+
+                    backupStatus = "Ripristino completato: $result nuovi ascolti importati."
+                } catch (error: Exception) {
+                    backupStatus = "Errore nel ripristino: ${error.localizedMessage ?: "file non valido"}"
+                } finally {
+                    isBusy = false
+                }
+            }
+        }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -1321,10 +1413,7 @@ private fun MoreScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Text(
-            "Altro",
-            style = MaterialTheme.typography.headlineLarge
-        )
+        Text("Altro", style = MaterialTheme.typography.headlineLarge)
 
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -1342,14 +1431,9 @@ private fun MoreScreen(
                     contentDescription = null,
                     modifier = Modifier.size(32.dp)
                 )
-
                 Spacer(Modifier.width(16.dp))
-
                 Column {
-                    Text(
-                        "Cartelle musicali",
-                        style = MaterialTheme.typography.titleMedium
-                    )
+                    Text("Cartelle musicali", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Scegli le cartelle da scansionare",
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1362,15 +1446,49 @@ private fun MoreScreen(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp)
         ) {
-            Column(Modifier.padding(20.dp)) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Backup e ripristino", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Backup e ripristino",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Text(
-                    "La funzione di esportazione e ripristino della cronologia sarà collegata qui.",
+                    "Salva la cronologia degli ascolti in un file oppure recuperala da un backup precedente.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                Button(
+                    onClick = { exportLauncher.launch("MyMusic-backup.json") },
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Crea backup")
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        importLauncher.launch(
+                            arrayOf("application/json", "text/*", "application/octet-stream")
+                        )
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Ripristina backup")
+                }
+
+                if (isBusy) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+
+                if (backupStatus.isNotBlank()) {
+                    Text(
+                        backupStatus,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         }
     }
