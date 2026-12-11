@@ -69,13 +69,12 @@ class LocalMusicScanner(
                         id = id,
                         title = metadata.title.ifBlank { child.name?.substringBeforeLast('.') ?: "Brano sconosciuto" },
                         artist = metadata.artist.ifBlank { "Artista sconosciuto" },
-                        album = metadata.album.ifBlank { "Album sconosciuto" },
+                        album = metadata.album,
                         genre = old?.genre,
                         durationMs = metadata.durationMs,
                         uri = uri.toString(),
                         folderPath = relativePath,
                         dateModified = (child.lastModified() / 1000L).coerceAtLeast(0L),
-                        albumId = null
                     )
                     discovered[id] = track
                 }

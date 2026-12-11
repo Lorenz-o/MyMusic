@@ -1,6 +1,5 @@
 package com.mymusic
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.ClipData
@@ -13,7 +12,6 @@ import android.graphics.Typeface
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.graphics.Bitmap
@@ -22,7 +20,6 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -121,17 +118,6 @@ class MainActivity : ComponentActivity() {
     private var shuffleEnabled by mutableStateOf(false)
     private var repeatMode by mutableIntStateOf(Player.REPEAT_MODE_OFF)
 
-    private val audioPermission: String
-        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-            Manifest.permission.READ_MEDIA_AUDIO
-        else Manifest.permission.READ_EXTERNAL_STORAGE
-
-    private val permissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) scanMusic()
-            else statusText = "Permesso negato: non posso leggere la musica locale."
-        }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -211,7 +197,7 @@ class MainActivity : ComponentActivity() {
                             LibraryScreen(
                                 tracks, folders, selectedFolderPath, folderTracks,
                                 statusText == "Scansione in corso…",
-                                currentTitle, currentArtist,
+                                currentTitle, currentArtist, currentAlbum,
                                 mediaController?.currentMediaItem?.mediaMetadata?.artworkUri,
                                 isPlaying, mediaController != null,
                                 shuffleEnabled,
@@ -224,6 +210,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onScan = { requestPermissionAndScan() },
+                                onAddFolder = { openMusicFolderPicker() },
                                 onFolderClick = { selectedFolderPath = it },
                                 onBackToFolders = { selectedFolderPath = null },
                                 onTrackClick = {
@@ -305,7 +292,10 @@ class MainActivity : ComponentActivity() {
         }
 
         if (savedInstanceState == null) {
-            requestPermissionAndScan()
+            val selectedFolders = getSharedPreferences(
+                MusicFolderPickerActivity.PREFS_NAME, MODE_PRIVATE
+            ).getStringSet(MusicFolderPickerActivity.PREFS_KEY, emptySet()).orEmpty()
+            if (selectedFolders.isEmpty()) openMusicFolderPicker() else scanMusic()
         }
     }
 
@@ -546,9 +536,32 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestPermissionAndScan() {
-        if (ContextCompat.checkSelfPermission(this, audioPermission) == PackageManager.PERMISSION_GRANTED)
+        val selectedFolders = getSharedPreferences(
+            MusicFolderPickerActivity.PREFS_NAME, MODE_PRIVATE
+        ).getStringSet(MusicFolderPickerActivity.PREFS_KEY, emptySet()).orEmpty()
+        if (selectedFolders.isEmpty()) openMusicFolderPicker() else scanMusic()
+    }
+
+    private fun openMusicFolderPicker() {
+        startActivityForResult(
+            Intent(this, MusicFolderPickerActivity::class.java),
+            REQUEST_PICK_MUSIC_FOLDER
+        )
+    }
+
+    @Deprecated("Usato per ricevere il risultato del selettore cartelle SAF")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_PICK_MUSIC_FOLDER) return
+
+        val selectedFolders = getSharedPreferences(
+            MusicFolderPickerActivity.PREFS_NAME, MODE_PRIVATE
+        ).getStringSet(MusicFolderPickerActivity.PREFS_KEY, emptySet()).orEmpty()
+        if (resultCode == RESULT_OK && selectedFolders.isNotEmpty()) {
             scanMusic()
-        else permissionLauncher.launch(audioPermission)
+        } else {
+            statusText = "Seleziona una cartella per permettere a MyMusic di trovare i tuoi brani."
+        }
     }
 
     private fun scanMusic() {
@@ -556,16 +569,16 @@ class MainActivity : ComponentActivity() {
             statusText = "Scansione in corso…"
             try {
                 scanner.scan { message ->
-                    withContext(Dispatchers.Main) {
-                        statusText = message
-                    }
+                    withContext(Dispatchers.Main) { statusText = message }
                 }
-                statusText = ""
-            }
-            catch (e: Exception) {
+            } catch (e: Exception) {
                 statusText = "Errore durante la scansione: ${e.localizedMessage ?: "errore sconosciuto"}"
             }
         }
+    }
+
+    companion object {
+        private const val REQUEST_PICK_MUSIC_FOLDER = 7401
     }
 }
 
@@ -575,9 +588,10 @@ class MainActivity : ComponentActivity() {
 private fun LibraryScreen(
     tracks: List<Track>, folders: List<String>, selectedFolderPath: String?,
     folderTracks: List<Track>, isScanning: Boolean, currentTitle: String,
-    currentArtist: String, currentArtworkUri: Uri?,
+    currentArtist: String, currentAlbum: String, currentArtworkUri: Uri?,
     isPlaying: Boolean, hasController: Boolean, shuffleEnabled: Boolean,
-    onCreateWrap: () -> Unit, onScan: () -> Unit, onFolderClick: (String) -> Unit, onBackToFolders: () -> Unit,
+    onCreateWrap: () -> Unit, onScan: () -> Unit, onAddFolder: () -> Unit,
+    onFolderClick: (String) -> Unit, onBackToFolders: () -> Unit,
     onTrackClick: (Track) -> Unit, onMiniPlayerClick: () -> Unit,
     onPlayPause: () -> Unit, onShuffleFolder: () -> Unit,
 ) {
@@ -601,6 +615,9 @@ private fun LibraryScreen(
         ) {
             Text("Musica", style = MaterialTheme.typography.headlineLarge, fontSize = if (screenWidth >= 700) 38.sp else 30.sp,
                 modifier = Modifier.weight(1f))
+            IconButton(onClick = onAddFolder) {
+                Icon(Icons.Default.Folder, contentDescription = "Aggiungi cartella musicale")
+            }
             FilledTonalButton(onClick = onCreateWrap, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
                 Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(5.dp))
@@ -696,6 +713,7 @@ private fun LibraryScreen(
         if (hasController) MiniPlayer(
             currentTitle,
             currentArtist,
+            currentAlbum,
             currentArtworkUri,
             isPlaying,
             onMiniPlayerClick,
@@ -927,6 +945,7 @@ private fun TrackRow(track: Track, onClick: () -> Unit) {
 private fun MiniPlayer(
     title: String,
     artist: String,
+    album: String,
     artworkUri: Uri?,
     isPlaying: Boolean,
     onClick: () -> Unit,
@@ -943,6 +962,8 @@ private fun MiniPlayer(
                 Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (album.isNotBlank()) Text(album, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onPlayPause) {
                 Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, if (isPlaying) "Pausa" else "Riproduci")
@@ -980,11 +1001,11 @@ private fun WrappedScreen(
     val accent = Color(0xFFFF3D8D)
     LazyColumn(
         modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Indietro") }
                 Text("Il tuo Wrap", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
             }
@@ -1007,11 +1028,11 @@ private fun WrappedScreen(
             }
         }
         item {
-            StatCard("TEMPO DI ASCOLTO", listeningTime, Modifier.fillMaxWidth(), Color(0xFF9D7BFF))        }
-        item { WrappedHighlight("IL TUO ARTISTA PREFERITO", topArtist?.key ?: "Ancora da scoprire", "", "♬") }
-        item { WrappedHighlight("IL TUO BRANO PREFERITO", topTrack?.key?.first ?: "Nessun brano ancora", topTrack?.key?.second ?: "", "♫") }
-        item { WrappedHighlight("TOP ALBUM", topAlbum?.key ?: "—", "", "▣") }
-        item { WrappedHighlight("GENERE PIÙ ASCOLTATO", topGenre ?: "—", "", "✦") }    }
+            StatCard("TEMPO DI ASCOLTO", listeningTime, Modifier.fillMaxWidth().padding(horizontal = 20.dp), Color(0xFF9D7BFF))        }
+        item { WrappedHighlight("IL TUO ARTISTA PREFERITO", topArtist?.key ?: "Ancora da scoprire", "", "♬", Modifier.padding(horizontal = 20.dp)) }
+        item { WrappedHighlight("IL TUO BRANO PREFERITO", topTrack?.key?.first ?: "Nessun brano ancora", topTrack?.key?.second ?: "", "♫", Modifier.padding(horizontal = 20.dp)) }
+        item { WrappedHighlight("TOP ALBUM", topAlbum?.key ?: "—", "", "▣", Modifier.padding(horizontal = 20.dp)) }
+        item { WrappedHighlight("GENERE PIÙ ASCOLTATO", topGenre ?: "—", "", "✦", Modifier.padding(horizontal = 20.dp)) }    }
 }
 
 @Composable
@@ -1025,8 +1046,8 @@ private fun StatCard(title: String, value: String, modifier: Modifier, accent: C
 }
 
 @Composable
-private fun WrappedHighlight(label: String, title: String, subtitle: String, symbol: String) {
-    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF191923))) {
+private fun WrappedHighlight(label: String, title: String, subtitle: String, symbol: String, modifier: Modifier = Modifier) {
+    Card(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF191923))) {
         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(symbol, style = MaterialTheme.typography.headlineLarge, color = Color(0xFFFF4B98))
             Spacer(Modifier.width(16.dp))
