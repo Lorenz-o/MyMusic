@@ -113,6 +113,10 @@ import com.mymusic.data.PlayHistoryBackup
 class MainActivity : ComponentActivity() {
     private lateinit var scanner: LocalMusicScanner
     private lateinit var repository: MusicRepository
+
+    private val scanPrefs by lazy {
+        getSharedPreferences("mymusic_scan_state", MODE_PRIVATE)
+    }
     private var mediaController by mutableStateOf<MediaController?>(null)
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var statusText by mutableStateOf("")
@@ -411,7 +415,16 @@ class MainActivity : ComponentActivity() {
             val selectedFolders = getSharedPreferences(
                 MusicFolderPickerActivity.PREFS_NAME, MODE_PRIVATE
             ).getStringSet(MusicFolderPickerActivity.PREFS_KEY, emptySet()).orEmpty()
-            if (selectedFolders.isEmpty()) openMusicFolderPicker() else scanMusic()
+
+            if (selectedFolders.isEmpty()) {
+                openMusicFolderPicker()
+            } else {
+                val hasCompletedScan = scanPrefs.getBoolean("has_completed_scan", false)
+
+                if (!hasCompletedScan) {
+                    scanMusic()
+                }
+            }
         }
     }
 
@@ -733,6 +746,10 @@ class MainActivity : ComponentActivity() {
                         statusText = message
                     }
                 }
+
+                scanPrefs.edit()
+                    .putBoolean("has_completed_scan", true)
+                    .apply()
 
                 val analysisRequest =
                     OneTimeWorkRequestBuilder<GenreAnalysisWorker>()
