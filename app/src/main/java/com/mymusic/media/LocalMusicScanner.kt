@@ -17,9 +17,11 @@ class LocalMusicScanner(
     private val context: Context,
     private val repository: MusicRepository
 ) {
+
     suspend fun scan(onProgress: suspend (String) -> Unit = {}) = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences(FOLDER_PREFS, Context.MODE_PRIVATE)
         val treeUris = prefs.getStringSet(FOLDER_URIS_KEY, emptySet()).orEmpty().toList()
+
         if (treeUris.isEmpty()) {
             onProgress("Nessuna cartella selezionata: aggiungi la cartella che contiene la musica.")
             return@withContext
@@ -47,11 +49,12 @@ class LocalMusicScanner(
 
             while (pending.isNotEmpty()) {
                 val (directory, relativePath) = pending.removeFirst()
-                val children = runCatching { directory.listFiles().toList() }
-                    .getOrElse {
-                        Log.w(TAG, "Impossibile leggere $relativePath", it)
-                        emptyList()
-                    }
+                val children = runCatching {
+                    directory.listFiles().toList()
+                }.getOrElse {
+                    Log.w(TAG, "Impossibile leggere $relativePath", it)
+                    emptyList()
+                }
 
                 for (child in children) {
                     if (child.isDirectory) {
@@ -61,35 +64,55 @@ class LocalMusicScanner(
                     }
 
                     if (!isAudioFile(child)) continue
+
                     val uri = child.uri
                     val id = stableId(uri)
                     val old = existingById[id]
-                    val metadata = readMetadata(uri, child.name.orEmpty())
-                    val track = Track(
-                        id = id,
-                        title = metadata.title.takeIf { it.isNotBlank() }
-                            ?: old?.title
-                            ?: child.name?.substringBeforeLast('.')
-                            ?: "Brano sconosciuto",
+                    val modified = (child.lastModified() / 1000L).coerceAtLeast(0L)
 
-                        artist = metadata.artist.takeIf { it.isNotBlank() }
-                            ?: old?.artist
-                            ?: "Artista sconosciuto",
+                    val track = if (
+                        old != null &&
+                        old.uri == uri.toString() &&
+                        modified > 0L &&
+                        old.dateModified == modified
+                    ) {
+                        // File invariato: riutilizziamo i metadati già salvati.
+                        old.copy(
+                            folderPath = relativePath,
+                            dateModified = modified
+                        )
+                    } else {
+                        // File nuovo o modificato: leggiamo nuovamente i metadati.
+                        val metadata = readMetadata(uri, child.name.orEmpty())
 
-                        album = metadata.album.takeIf { it.isNotBlank() }
-                            ?: old?.album
-                            ?: "",
+                        Track(
+                            id = id,
+                            title = metadata.title.takeIf { it.isNotBlank() }
+                                ?: old?.title
+                                ?: child.name?.substringBeforeLast('.')
+                                ?: "Brano sconosciuto",
 
-                        genre = metadata.genre.takeIf { it.isNotBlank() }
-                            ?: old?.genre,
+                            artist = metadata.artist.takeIf { it.isNotBlank() }
+                                ?: old?.artist
+                                ?: "Artista sconosciuto",
 
-                        durationMs = metadata.durationMs.takeIf { it > 0L }
-                            ?: old?.durationMs
-                            ?: 0L,
-                        uri = uri.toString(),
-                        folderPath = relativePath,
-                        dateModified = (child.lastModified() / 1000L).coerceAtLeast(0L),
-                    )
+                            album = metadata.album.takeIf { it.isNotBlank() }
+                                ?: old?.album
+                                ?: "",
+
+                            genre = metadata.genre.takeIf { it.isNotBlank() }
+                                ?: old?.genre,
+
+                            durationMs = metadata.durationMs.takeIf { it > 0L }
+                                ?: old?.durationMs
+                                ?: 0L,
+
+                            uri = uri.toString(),
+                            folderPath = relativePath,
+                            dateModified = modified
+                        )
+                    }
+
                     if (!discovered.containsKey(id)) {
                         discovered[id] = track
                         pendingBatch.add(track)
@@ -100,6 +123,7 @@ class LocalMusicScanner(
                         pendingBatch.clear()
                     }
                 }
+
                 yield()
             }
         }
