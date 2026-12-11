@@ -397,7 +397,7 @@ class MainActivity : ComponentActivity() {
                                         currentTitle,
                                         currentArtist,
                                         currentAlbum,
-                                        mediaController?.currentMediaItem?.mediaMetadata?.artworkUri
+                                        getCurrentArtworkUri()
                                     )
                                 }
                             )
