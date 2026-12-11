@@ -105,6 +105,8 @@ import androidx.work.WorkManager
 import com.mymusic.media.GenreAnalysisWorker
 import com.mymusic.media.ArtworkStore
 import com.mymusic.media.ArtworkExtractionWorker
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.MoreHoriz
 
 class MainActivity : ComponentActivity() {
     private lateinit var scanner: LocalMusicScanner
@@ -123,6 +125,7 @@ class MainActivity : ComponentActivity() {
     private var shuffleEnabled by mutableStateOf(false)
     private var repeatMode by mutableIntStateOf(Player.REPEAT_MODE_OFF)
 
+    @SuppressLint("UnusedBoxWithConstraintsScope")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -151,6 +154,7 @@ class MainActivity : ComponentActivity() {
             val tracks by repository.getAllTracks().collectAsState(initial = emptyList())
             val folders by repository.getFolders().collectAsState(initial = emptyList())
             var selectedFolderPath by remember { mutableStateOf<String?>(null) }
+            var selectedSection by rememberSaveable { mutableStateOf("library") }
             var wrapMonths by rememberSaveable { mutableIntStateOf(1) }
             val wrapStart = remember(wrapMonths) {
                 java.util.Calendar.getInstance().apply { add(java.util.Calendar.MONTH, -wrapMonths) }.timeInMillis
@@ -174,71 +178,176 @@ class MainActivity : ComponentActivity() {
                 onBackground = Color(0xFFF5F5F5),
                 onSurface = Color(0xFFF5F5F5)
             )) {
-                BackHandler(showPlayerScreen || showWrappedScreen || selectedFolderPath != null) {
+
+                BackHandler(
+                    showPlayerScreen || selectedFolderPath != null || selectedSection != "library"
+                ) {
                     when {
                         showPlayerScreen -> showPlayerScreen = false
-                        showWrappedScreen -> showWrappedScreen = false
-                        else -> selectedFolderPath = null
+                        selectedFolderPath != null -> selectedFolderPath = null
+                        selectedSection != "library" -> selectedSection = "library"
                     }
                 }
+
                 LaunchedEffect(mediaController) {
-                    while (true) { updatePlayerState(); delay(300) }
+                    while (true) {
+                        updatePlayerState()
+                        delay(300)
+                    }
                 }
+
                 Surface(
                     Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    Box(Modifier.fillMaxSize()) {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
 
-                        if (showWrappedScreen) {
-                            WrappedScreen(
-                                events = wrapEvents,
-                                tracks = tracks,
-                                months = wrapMonths,
-                                onMonthsChange = { wrapMonths = it },
-                                onBack = { showWrappedScreen = false }
-                            )
-                        } else {
-                            LibraryScreen(
-                                tracks, folders, selectedFolderPath, folderTracks,
-                                statusText == "Scansione in corso…",
-                                currentTitle, currentArtist, currentAlbum,
-                                mediaController?.currentMediaItem?.mediaMetadata?.artworkUri,
-                                isPlaying, mediaController != null,
-                                shuffleEnabled,
-                                onCreateWrap = {
-                                    lifecycleScope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            repository.refreshPlayEventGenresFromTracks()
-                                        }
-                                        showWrappedScreen = true
-                                    }
-                                },
-                                onScan = { requestPermissionAndScan() },
-                                onAddFolder = { openMusicFolderPicker() },
-                                onFolderClick = { selectedFolderPath = it },
-                                onBackToFolders = { selectedFolderPath = null },
-                                onTrackClick = {
-                                    playTrack(
-                                        if (selectedFolderPath != null) folderTracks else tracks,
-                                        it
+                        val expandedNavigation = maxWidth >= 600.dp
+
+                        val sectionContent: @Composable () -> Unit = {
+                            when (selectedSection) {
+                                "wrap" -> {
+                                    WrappedScreen(
+                                        events = wrapEvents,
+                                        tracks = tracks,
+                                        months = wrapMonths,
+                                        onMonthsChange = { wrapMonths = it },
+                                        onBack = { selectedSection = "library" }
                                     )
-                                    showPlayerScreen = true
-                                },
-                                onMiniPlayerClick = { showPlayerScreen = true },
-                                onPlayPause = { togglePlayback() },
-                                onShuffleFolder = {
-                                    val controller = mediaController
-                                    if (controller != null) {
-                                        if (controller.shuffleModeEnabled) {
-                                            controller.shuffleModeEnabled = false
-                                            shuffleEnabled = false
-                                        } else {
-                                            playFolderShuffled(folderTracks)
-                                        }
-                                    }
                                 }
-                            )
+
+                                "more" -> {
+                                    MoreScreen(
+                                        onManageFolders = { openMusicFolderPicker() }
+                                    )
+                                }
+
+                                else -> {
+                                    LibraryScreen(
+                                        tracks, folders, selectedFolderPath, folderTracks,
+                                        statusText == "Scansione in corso…",
+                                        currentTitle, currentArtist, currentAlbum,
+                                        mediaController?.currentMediaItem?.mediaMetadata?.artworkUri,
+                                        isPlaying, mediaController != null,
+                                        shuffleEnabled,
+                                        onCreateWrap = {
+                                            lifecycleScope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    repository.refreshPlayEventGenresFromTracks()
+                                                }
+                                                selectedSection = "wrap"
+                                            }
+                                        },
+                                        onScan = { requestPermissionAndScan() },
+                                        onAddFolder = { openMusicFolderPicker() },
+                                        onFolderClick = { selectedFolderPath = it },
+                                        onBackToFolders = { selectedFolderPath = null },
+                                        onTrackClick = {
+                                            playTrack(
+                                                if (selectedFolderPath != null) folderTracks else tracks,
+                                                it
+                                            )
+                                            showPlayerScreen = true
+                                        },
+                                        onMiniPlayerClick = { showPlayerScreen = true },
+                                        onPlayPause = { togglePlayback() },
+                                        onShuffleFolder = {
+                                            val controller = mediaController
+                                            if (controller != null) {
+                                                if (controller.shuffleModeEnabled) {
+                                                    controller.shuffleModeEnabled = false
+                                                    shuffleEnabled = false
+                                                } else {
+                                                    playFolderShuffled(folderTracks)
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (expandedNavigation) {
+                            Row(Modifier.fillMaxSize()) {
+                                NavigationRail {
+                                    NavigationRailItem(
+                                        selected = selectedSection == "library",
+                                        onClick = {
+                                            selectedSection = "library"
+                                            selectedFolderPath = null
+                                        },
+                                        icon = {
+                                            Icon(Icons.Default.MusicNote, contentDescription = "Musica")
+                                        },
+                                        label = { Text("Musica") }
+                                    )
+
+                                    NavigationRailItem(
+                                        selected = selectedSection == "wrap",
+                                        onClick = { selectedSection = "wrap" },
+                                        icon = {
+                                            Icon(Icons.Default.AutoAwesome, contentDescription = "Wrap")
+                                        },
+                                        label = { Text("Wrap") }
+                                    )
+
+                                    NavigationRailItem(
+                                        selected = selectedSection == "more",
+                                        onClick = { selectedSection = "more" },
+                                        icon = {
+                                            Icon(Icons.Default.MoreHoriz, contentDescription = "Altro")
+                                        },
+                                        label = { Text("Altro") }
+                                    )
+                                }
+
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .windowInsetsPadding(WindowInsets.navigationBars)
+                                ) {
+                                    sectionContent()
+                                }
+                            }
+                        } else {
+                            Column(Modifier.fillMaxSize()) {
+                                Box(Modifier.weight(1f).fillMaxWidth()) {
+                                    sectionContent()
+                                }
+
+                                NavigationBar {
+                                    NavigationBarItem(
+                                        selected = selectedSection == "library",
+                                        onClick = {
+                                            selectedSection = "library"
+                                            selectedFolderPath = null
+                                        },
+                                        icon = {
+                                            Icon(Icons.Default.MusicNote, contentDescription = "Musica")
+                                        },
+                                        label = { Text("Musica") }
+                                    )
+
+                                    NavigationBarItem(
+                                        selected = selectedSection == "wrap",
+                                        onClick = { selectedSection = "wrap" },
+                                        icon = {
+                                            Icon(Icons.Default.AutoAwesome, contentDescription = "Wrap")
+                                        },
+                                        label = { Text("Wrap") }
+                                    )
+
+                                    NavigationBarItem(
+                                        selected = selectedSection == "more",
+                                        onClick = { selectedSection = "more" },
+                                        icon = {
+                                            Icon(Icons.Default.MoreHoriz, contentDescription = "Altro")
+                                        },
+                                        label = { Text("Altro") }
+                                    )
+                                }
+                            }
                         }
 
                         AnimatedVisibility(
@@ -772,16 +881,17 @@ private fun LibraryScreen(
                 }
             }
         }
-        if (hasController) MiniPlayer(
-            currentTitle,
-            currentArtist,
-            currentAlbum,
-            currentArtworkUri,
-            isPlaying,
-            onMiniPlayerClick,
-            onPlayPause
-        )
-        Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+        if (hasController) {
+            MiniPlayer(
+                currentTitle,
+                currentArtist,
+                currentAlbum,
+                currentArtworkUri,
+                isPlaying,
+                onMiniPlayerClick,
+                onPlayPause
+            )
+        }
     }
 }
 
@@ -1198,4 +1308,70 @@ private fun calculateTopGenre(
 private fun formatTime(ms: Long): String {
     val seconds = (ms.coerceAtLeast(0L) / 1000).toInt()
     return "%d:%02d".format(seconds / 60, seconds % 60)
+}
+
+@Composable
+private fun MoreScreen(
+    onManageFolders: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        Text(
+            "Altro",
+            style = MaterialTheme.typography.headlineLarge
+        )
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp)
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onManageFolders)
+                    .padding(20.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Folder,
+                    contentDescription = null,
+                    modifier = Modifier.size(32.dp)
+                )
+
+                Spacer(Modifier.width(16.dp))
+
+                Column {
+                    Text(
+                        "Cartelle musicali",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        "Scegli le cartelle da scansionare",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp)
+        ) {
+            Column(Modifier.padding(20.dp)) {
+                Text(
+                    "Backup e ripristino",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    "La funzione di esportazione e ripristino della cronologia sarà collegata qui.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
 }
