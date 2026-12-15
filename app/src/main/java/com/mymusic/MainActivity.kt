@@ -218,7 +218,10 @@ class MainActivity : ComponentActivity() {
                                         tracks = tracks,
                                         months = wrapMonths,
                                         onMonthsChange = { wrapMonths = it },
-                                        onBack = { selectedSection = "library" }
+                                        onBack = { selectedSection = "library" },
+                                        onShare = {
+                                            shareWrapImage(wrapEvents, tracks, wrapMonths)
+                                        }
                                     )
                                 }
 
@@ -474,6 +477,147 @@ class MainActivity : ComponentActivity() {
             trackId
         ) ?: metadata.artworkUri
     }
+    private fun shareWrapImage(
+        events: List<PlayEvent>,
+        tracks: List<Track>,
+        months: Int
+    ) {
+        val width = 1080
+        val height = 1920
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = AndroidCanvas(bitmap)
+
+        try {
+            val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, width.toFloat(), height.toFloat(),
+                    intArrayOf(
+                        0xFF211044.toInt(),
+                        0xFF76245F.toInt(),
+                        0xFFE65378.toInt()
+                    ),
+                    null,
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), background)
+
+            fun drawText(
+                value: String,
+                y: Float,
+                size: Float,
+                color: Int = 0xFFFFFFFF.toInt(),
+                bold: Boolean = false
+            ) {
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = color
+                    textSize = size
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.create(
+                        "sans-serif",
+                        if (bold) Typeface.BOLD else Typeface.NORMAL
+                    )
+                }
+                canvas.drawText(value, width / 2f, y, paint)
+            }
+
+            fun fit(value: String, maxChars: Int = 36): String =
+                if (value.length > maxChars) {
+                    value.take(maxChars - 1).trimEnd() + "…"
+                } else {
+                    value
+                }
+
+            // Mantiene gli stessi criteri e le stesse statistiche mostrati nel Wrap.
+            val valid = events.filter { it.counted }
+            val totalMs = events.sumOf { it.msPlayed.coerceAtLeast(0L) }
+            val totalMinutes = totalMs / 60_000L
+            val totalSeconds = (totalMs % 60_000L) / 1_000L
+            val topArtist = valid
+                .groupBy { it.artist.trim() }
+                .filterKeys { it.isNotBlank() }
+                .maxByOrNull { it.value.size }
+                ?.key ?: "Ancora da scoprire"
+            val topTrack = events.asSequence()
+                .filter { it.title.isNotBlank() }
+                .groupBy { it.title.trim() to it.artist.trim() }
+                .maxByOrNull { (_, plays) -> plays.sumOf { it.msPlayed } }
+            val topAlbum = events
+                .filter { it.album.isNotBlank() }
+                .groupBy { it.album.trim() }
+                .maxByOrNull { entry -> entry.value.sumOf { it.msPlayed } }
+                ?.key ?: "—"
+            val topGenre = calculateTopGenre(events, tracks) ?: "—"
+            val period = if (months == 1) "ULTIMO MESE" else "ULTIMI $months MESI"
+
+            drawText("MYMUSIC · YOUR SOUNDTRACK", 190f, 34f, 0xFFFFD8E8.toInt(), true)
+            drawText("IL TUO WRAP", 310f, 82f, 0xFFFFFFFF.toInt(), true)
+            drawText(period, 380f, 32f, 0xFFFFD8E8.toInt())
+
+            val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0x33201044
+            }
+            val cards = listOf(
+                RectF(75f, 470f, 1005f, 680f),
+                RectF(75f, 720f, 1005f, 930f),
+                RectF(75f, 970f, 1005f, 1180f),
+                RectF(75f, 1220f, 1005f, 1430f),
+                RectF(75f, 1470f, 1005f, 1680f)
+            )
+            cards.forEach { canvas.drawRoundRect(it, 32f, 32f, cardPaint) }
+
+            drawText("TEMPO DI ASCOLTO", 535f, 30f, 0xFFFFD8E8.toInt())
+            drawText(
+                "$totalMinutes min ${"%02d".format(totalSeconds)} sec",
+                625f, 58f, 0xFFFFFFFF.toInt(), true
+            )
+
+            drawText("IL TUO ARTISTA PREFERITO", 785f, 28f, 0xFFFFD8E8.toInt())
+            drawText(fit(topArtist), 865f, 46f, 0xFFFFFFFF.toInt(), true)
+
+            drawText("IL TUO BRANO PREFERITO", 1035f, 28f, 0xFFFFD8E8.toInt())
+            drawText(
+                fit(topTrack?.key?.first ?: "Nessun brano ancora", 34),
+                1100f, 42f, 0xFFFFFFFF.toInt(), true
+            )
+            drawText(
+                fit(topTrack?.key?.second.orEmpty(), 40),
+                1145f, 27f, 0xFFFFD8E8.toInt()
+            )
+
+            drawText("TOP ALBUM", 1295f, 28f, 0xFFFFD8E8.toInt())
+            drawText(fit(topAlbum), 1375f, 46f, 0xFFFFFFFF.toInt(), true)
+
+            drawText("GENERE PIÙ ASCOLTATO", 1545f, 28f, 0xFFFFD8E8.toInt())
+            drawText(fit(topGenre), 1625f, 46f, 0xFFFFFFFF.toInt(), true)
+            drawText("CREATO CON MYMUSIC", 1800f, 28f, 0xFFFFD8E8.toInt())
+
+            val directory = File(cacheDir, "wrapped").apply { mkdirs() }
+            val imageFile = File.createTempFile("mymusic-wrap-", ".png", directory)
+            FileOutputStream(imageFile).use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+
+            val imageUri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                imageFile
+            )
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, imageUri)
+                putExtra(Intent.EXTRA_TITLE, "Il mio Wrap MyMusic")
+                clipData = ClipData.newUri(contentResolver, "MyMusic Wrap", imageUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(shareIntent, "Condividi il tuo Wrap"))
+        } catch (e: Exception) {
+            statusText = "Impossibile condividere il Wrap: ${e.localizedMessage ?: "errore"}"
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     private fun shareTrackImage(
         title: String,
         artist: String,
@@ -1196,7 +1340,8 @@ private fun WrappedScreen(
     tracks: List<Track>,
     months: Int,
     onMonthsChange: (Int) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onShare: () -> Unit
 ) {
     val valid = events.filter { it.counted }
     val totalMs = events.sumOf { it.msPlayed.coerceAtLeast(0L) }
@@ -1226,6 +1371,9 @@ private fun WrappedScreen(
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Indietro") }
                 Text("Il tuo Wrap", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+                IconButton(onClick = onShare) {
+                    Icon(Icons.Default.Share, contentDescription = "Condividi il Wrap")
+                }
             }
         }
         item {
